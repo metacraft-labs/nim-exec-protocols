@@ -46,7 +46,7 @@ alias fmt := format
 src-paths := "--path:src"
 nim-flags := "--skipParentCfg --skipUserCfg --hints:off"
 nimcache := ".nimcache"
-tests := "test_ids_and_payload test_reader_foreign_images test_reader_scan test_writer_nim_programs test_suite_lists_agree"
+tests := "test_ids_and_payload test_reader_foreign_images test_reader_scan test_writer_nim_programs test_registry test_suite_lists_agree"
 
 # Compile every test module without running it.
 build:
@@ -77,8 +77,8 @@ lint:
     set -euo pipefail
     mkdir -p test-logs
     : > test-logs/lint.log
-    library="src/exec_protocols.nim src/exec_protocols/ids.nim src/exec_protocols/payload.nim src/exec_protocols/record.nim src/exec_protocols/writer.nim src/exec_protocols/reader.nim"
-    jsModules="src/exec_protocols.nim src/exec_protocols/ids.nim src/exec_protocols/payload.nim src/exec_protocols/record.nim src/exec_protocols/writer.nim"
+    library="src/exec_protocols.nim src/exec_protocols/ids.nim src/exec_protocols/payload.nim src/exec_protocols/record.nim src/exec_protocols/writer.nim src/exec_protocols/registry.nim src/exec_protocols/reader.nim"
+    jsModules="src/exec_protocols.nim src/exec_protocols/ids.nim src/exec_protocols/payload.nim src/exec_protocols/record.nim src/exec_protocols/writer.nim src/exec_protocols/registry.nim"
     n=0
     for m in $library; do
       n=$((n + 1))
@@ -97,6 +97,15 @@ lint:
       [[ "$f" == tests/fixtures/bad_id.nim ]] && continue
       echo "lint: nim check ${f}" | tee -a test-logs/lint.log
       nim check {{nim-flags}} --nimcache:{{nimcache}}/tests/fixtures/$(basename "$f" .nim)_check \
+        {{src-paths}} "${f}" 2>&1 | tee -a test-logs/lint.log
+    done
+    # The registry's fixtures: those named fail_* must fail to compile,
+    # which their tests check, and the vendored_* ones import a copy of the
+    # package that only the test makes, so both are left out.
+    for f in tests/fixtures/registry/*.nim; do
+      case "$(basename "$f")" in fail_*|vendored_*) continue ;; esac
+      echo "lint: nim check ${f}" | tee -a test-logs/lint.log
+      nim check {{nim-flags}} --nimcache:{{nimcache}}/tests/fixtures/registry/$(basename "$f" .nim)_check \
         {{src-paths}} "${f}" 2>&1 | tee -a test-logs/lint.log
     done
     # The JavaScript check: a program compiled to JavaScript embeds its note.

@@ -49,6 +49,7 @@ const execProtocolsTests = [
   ExecProtocolsTest(source: "tests/test_reader_scan.nim"),
   ExecProtocolsTest(source: "tests/test_writer_nim_programs.nim",
     runsCompiler: true),
+  ExecProtocolsTest(source: "tests/test_registry.nim", runsCompiler: true),
   ExecProtocolsTest(source: "tests/test_suite_lists_agree.nim"),
 ]
 

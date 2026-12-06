@@ -37,12 +37,17 @@
 ## the emitted text, for a build tool that writes the record into C it
 ## generates.
 ##
-## Imports: ``std/macros`` for ``NimNode`` and ``std/compilesettings`` for
-## the project's path (both compile time only; nothing of them reaches the
-## program), ``exec_protocols/payload`` to format the document,
+## A library that answers a protocol on the program's first argument, and
+## so must share the program's one note with other such libraries, writes
+## it through ``exec_protocols/registry`` instead of calling this module
+## directly.
+##
+## Imports: ``std/macros`` for ``NimNode``, ``std/compilesettings`` for
+## the project's path and ``std/macrocache`` for the count of records
+## (all compile time only; nothing of them reaches the program), ``exec_protocols/payload`` to format the document,
 ## and ``exec_protocols/record`` for the record's layout and placement.
 
-import std/[compilesettings, macros]
+import std/[compilesettings, macrocache, macros]
 import ./[payload, record]
 
 func octal3(v: int): string =
@@ -160,9 +165,12 @@ func noteJsSource*(document, symbol: string): string =
         "the document holds a byte a template literal changes")
   "var " & symbol & " = `" & document & "`;\n"
 
-var noteCount {.compileTime.} = 0
+const noteCount = CacheCounter"exec_protocols.writer.notes/1"
   ## How many records this compilation has emitted; part of each record's
-  ## symbol, so records in one C file never collide.
+  ## symbol, so records in one C file never collide. It is kept in the
+  ## compiler's ``std/macrocache`` rather than in a module variable, so two
+  ## copies of this module in one program (a standard library that vendors
+  ## this package, and the package itself) still count together.
 
 func fnv1a(s: string): uint32 =
   ## FNV-1a, 32 bits (http://www.isthe.com/chongo/tech/comp/fnv/). Only
@@ -189,15 +197,16 @@ proc execProtocolNote*(ids: openArray[string];
   when defined(nimscript):
     return newEmptyNode()
   else:
-    inc noteCount
+    noteCount.inc()
+    let count = noteCount.value
     # The program's path and the count make the symbol unique within the
     # program (MSVC gives it external linkage); the hash keeps it short.
-    let key = querySetting(SingleValueSetting.projectFull) & "\0" & $noteCount & "\0" & document
+    let key = querySetting(SingleValueSetting.projectFull) & "\0" & $count & "\0" & document
     var hex = ""
     let h = fnv1a(key)
     for i in countdown(7, 0):
       hex.add("0123456789abcdef"[int((h shr (4 * i)) and 15)])
-    let symbol = "nimExecProtocolsNote" & $noteCount & "_" & hex
+    let symbol = "nimExecProtocolsNote" & $count & "_" & hex
     let code =
       if defined(js): noteJsSource(document, symbol)
       else: noteCSource(document, symbol)

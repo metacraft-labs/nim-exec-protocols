@@ -19,17 +19,20 @@
 ##   where each object format places it.
 ## * ``exec_protocols/writer``: ``embedExecProtocols``, which embeds the
 ##   note in the program being compiled.
+## * ``exec_protocols/registry``: the program's one note, shared by the
+##   libraries that answer protocols on its first argument
+##   (``addProgramProtocol``, ``claimNoteOwner``, ``programNote``).
 ## * ``exec_protocols/reader``: ``readExecProtocols``, which reads a
 ##   program's note from its file (ELF, Mach-O, PE, WebAssembly, text).
 ##
-## This module re-exports all five. The reader maps files, which the
+## This module re-exports all six. The reader maps files, which the
 ## JavaScript backend cannot do, so on that backend it is left out; a
 ## program compiled to JavaScript can still embed its note.
 ##
-## Imports: the five modules above, nothing else.
+## Imports: the six modules above, nothing else.
 
-import exec_protocols/[ids, payload, record, writer]
-export ids, payload, record, writer
+import exec_protocols/[ids, payload, record, writer, registry]
+export ids, payload, record, writer, registry
 
 when not defined(js):
   import exec_protocols/reader

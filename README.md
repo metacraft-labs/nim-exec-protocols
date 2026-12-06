@@ -158,6 +158,43 @@ takes the union of their ids. A macro that computes its ids calls
 `execProtocolNote(ids)` and returns its result. `noteCSource(document,
 symbol)` returns the C text itself, for a tool that generates C.
 
+### One note per program
+
+A program can have several libraries that answer protocols on its first
+argument: a command-line library answers `complete-request/1`, a test
+framework `test/1`, an entry-point library dispatches each protocol to the
+code that answers it. Such libraries write the note through
+`exec_protocols/registry`, so that the program carries one note, listing
+each id once, whatever the order in which the program imports them:
+
+- `addProgramProtocol(id, by)` adds an id the program's own start-up code
+  answers; `programProtocols()` lists them, in the order added, each once.
+- An **owner**, a library that controls a later point of the program where
+  every id is known (an entry-point library's `main:` block), calls
+  `claimNoteOwner(owner, module)` at the top level of its module, so the
+  claim holds as soon as the module is imported, and at that later point
+  returns `programNote(owner, ids)`, its own ids and `programProtocols()`.
+- Any other library adds its ids, and writes the note itself
+  (`programNote`) only when `programNoteOwner()` is empty. It then also refuses,
+  with exit code 64, an `--exec-protocol=<id>` whose id the note does not
+  list.
+
+The compiler reads a program's statements in order and runs nothing at the
+end of a compile, so a library cannot wait for libraries imported after it.
+When a library writes the note before the owner is imported, the note is
+fixed: an owner that then writes the same ids writes nothing more (the note
+in place is the program's note), and an owner or `addProgramProtocol` that
+would add another id stops the compile with a message naming where the note
+was written and the fix, to import the owner's module before it. A second
+note is never written. Two owners, a note written twice by one writer, and
+a library that writes a note the owner claimed also stop the compile.
+
+The registry's state is kept in the compiler's `std/macrocache` under fixed
+keys, so two copies of these modules in one program (a standard library
+that vendors this package, and the package itself) share it. The readers
+(`programProtocols`, `programNoteOwner`, `noteWritten`) are templates and the rest
+compile-time procedures, called from a macro or a `static:` block.
+
 ## Reading the note
 
 `readExecProtocols(path)` maps the file (never runs, loads or links it) and:
@@ -209,14 +246,15 @@ type for this record, add `AcceptedOwner(name: fdoOwner, noteType: <type>)` to
 
 ## API
 
-| module                   | what it holds                                                                                                                                                             |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `exec_protocols`         | re-exports all of the below (the reader only off the JavaScript backend)                                                                                                  |
-| `exec_protocols/ids`     | the id constants, `isProtocolId`, `protocolName`, `protocolMajor`, `highestListedMajor`, `execProtocolArgument`, `parseExecProtocolArgument`, `exitUsage`, `exitSoftware` |
-| `exec_protocols/payload` | `formatDocument`, `parseDocument`, `documentEnd`, `maxDocumentBytes`                                                                                                      |
-| `exec_protocols/record`  | the owner, type and section names, `formatRecord`                                                                                                                         |
-| `exec_protocols/writer`  | `embedExecProtocols`, `execProtocolNote`, `noteCSource`, `noteJsSource`                                                                                                   |
-| `exec_protocols/reader`  | `readExecProtocols`, `readExecProtocolsFrom`, `ReadOptions`, `ExecProtocols`, `answers`, `foundByScan`, `diagnosticLines`                                                 |
+| module                    | what it holds                                                                                                                                                             |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `exec_protocols`          | re-exports all of the below (the reader only off the JavaScript backend)                                                                                                  |
+| `exec_protocols/ids`      | the id constants, `isProtocolId`, `protocolName`, `protocolMajor`, `highestListedMajor`, `execProtocolArgument`, `parseExecProtocolArgument`, `exitUsage`, `exitSoftware` |
+| `exec_protocols/payload`  | `formatDocument`, `parseDocument`, `documentEnd`, `maxDocumentBytes`                                                                                                      |
+| `exec_protocols/record`   | the owner, type and section names, `formatRecord`                                                                                                                         |
+| `exec_protocols/writer`   | `embedExecProtocols`, `execProtocolNote`, `noteCSource`, `noteJsSource`                                                                                                   |
+| `exec_protocols/registry` | `addProgramProtocol`, `programProtocols`, `claimNoteOwner`, `programNoteOwner`, `noteWritten`, `programNote`                                                              |
+| `exec_protocols/reader`   | `readExecProtocols`, `readExecProtocolsFrom`, `ReadOptions`, `ExecProtocols`, `answers`, `foundByScan`, `diagnosticLines`                                                 |
 
 ## Contributing
 

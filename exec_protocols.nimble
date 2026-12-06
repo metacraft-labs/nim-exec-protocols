@@ -18,5 +18,5 @@ requires "nim >= 2.0.0"
 task test, "Run the test suite":
   for t in ["test_ids_and_payload", "test_reader_foreign_images",
             "test_reader_scan", "test_writer_nim_programs",
-            "test_suite_lists_agree"]:
+            "test_registry", "test_suite_lists_agree"]:
     exec "nim c -r --hints:off tests/" & t & ".nim"
