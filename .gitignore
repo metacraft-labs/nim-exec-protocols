@@ -1,0 +1,18 @@
+# Per-checkout nimcache (config.nims): every Nim compile in this checkout
+# keeps its intermediate files here, never in the shared ~/.cache/nim. The
+# tests build their images below it too (.nimcache/test-builds).
+.nimcache/
+nimcache/
+*.exe
+build/
+.repro/
+.direnv/
+test-logs/
+
+# Compiled test binaries (built next to their .nim sources by a bare
+# `nim c -r tests/<file>.nim`).
+tests/test_ids_and_payload
+tests/test_reader_foreign_images
+tests/test_reader_scan
+tests/test_writer_nim_programs
+tests/test_suite_lists_agree
