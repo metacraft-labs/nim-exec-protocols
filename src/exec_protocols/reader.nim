@@ -24,13 +24,17 @@
 ##
 ##    Zero bytes after the last record of a section are padding (a PE
 ##    section's raw data is padded to the file alignment).
-## 2. **Scan.** Only when step 1 found no record of an accepted owner, valid
-##    or not, the reader scans the bytes for the magic ``exec-protocols/``
-##    and reads from there to the first empty line. An occurrence that does
-##    not give a document is skipped without a report; the scan needs no
-##    format knowledge, so it also reads text images (JavaScript). A document
-##    found so has ``source == nsScan``: the scan can find a document that an
-##    image merely carries as data.
+## 2. **Scan.** Only when step 1 found no record of an accepted owner and
+##    type, valid or malformed, the reader scans the bytes for the magic
+##    ``exec-protocols/`` and reads from there to the first empty line. It
+##    skips the descriptor bytes of every well-formed note record step 1
+##    walked, whatever its owner: a record's descriptor is the document's own
+##    bytes, so without the skip a note under another owner would be found
+##    by the scan instead. An occurrence that does not give a document is
+##    skipped without a report; the scan needs no format knowledge, so it
+##    also reads text images (JavaScript). A document found so has
+##    ``source == nsScan``: the scan can find a document that an image
+##    merely carries as data.
 ## 3. **Merge.** The image's protocols are the union of the ids of every
 ##    valid document; a repeated id counts once, and the order of the notes
 ##    means nothing (``ids`` is sorted).
@@ -213,6 +217,11 @@ type
     slice: int
     recordsSeen: int
       ## Records of an accepted owner seen by step 1, valid or not.
+    descriptors: seq[tuple[first, stop: uint64]]
+      ## The descriptor bytes, ``[first, stop)`` as offsets in the bytes
+      ## ``readExecProtocolsFrom`` was given, of every well-formed record
+      ## step 1 walked, whatever its owner. The scan does not read them.
+      ## At most one per 12 bytes walked, so bounded by the walk budget.
     walkBudget: uint64
       ## How many more bytes of note sections step 1 may walk. A real image's
       ## note sections are disjoint, so they hold at most the file's bytes;
@@ -371,6 +380,11 @@ proc readRecords(r: var Reading; d: openArray[char]; start, size: uint64;
           $namesz & ", descsz " & $descsz &
           ") runs past the end of its section; the notes after it are not read")
       break
+    if descsz > 0:
+      # A well-formed record (it lies in its section): its descriptor is
+      # not the scan's, whoever owns it.
+      let fileAt = uint64(r.base)
+      r.descriptors.add((fileAt + descAt, fileAt + descEnd))
     let next = start + alignUp(descEnd - start, align)
     # Pay for the record's bytes that the zero run above has not paid for
     # already, so every byte of a section is paid once.
@@ -696,9 +710,11 @@ func headerAt(d: openArray[char]; i: int): bool =
     inc k
   k < d.len and d[k] == '\n'
 
-proc scan(r: var Reading; d: openArray[char]) =
+proc scan(r: var Reading; d: openArray[char]; offset: uint64) =
   ## Finds every document in the bytes: an occurrence of the magic up to the
-  ## first empty line after it.
+  ## first empty line after it. ``d`` lies at ``offset`` in the image (a
+  ## stretch between two skipped descriptors), and only its own bytes are
+  ## read: a document that would run past its end is not one.
   ##
   ## Linear in the size of the image, whatever it holds:
   ##
@@ -739,8 +755,27 @@ proc scan(r: var Reading; d: openArray[char]) =
           skip = max(skip, p.offset + 1)
       i += skip
       continue
-    r.useDocument(d, uint64(i), nsScan, parsed)
+    r.useDocument(d, offset + uint64(i), nsScan, parsed)
     i = stop
+
+proc scanOutsideDescriptors(r: var Reading; d: openArray[char]) =
+  ## Scans each stretch of ``d`` that no descriptor of ``r.descriptors``
+  ## covers, on its own. Descriptors can overlap (a hostile image can name
+  ## one region from several sections), so they are sorted and merged
+  ## first. Every byte is still scanned at most once: the stretches are
+  ## disjoint.
+  var spans = r.descriptors
+  spans.sort(proc (a, b: tuple[first, stop: uint64]): int =
+    cmp(a.first, b.first))
+  let fileEnd = uint64(d.len)
+  var at = 0'u64          # the start of the stretch not yet scanned
+  for s in spans:
+    let first = min(s.first, fileEnd)
+    if first > at:
+      r.scan(d.toOpenArray(int(at), int(first) - 1), at)
+    at = max(at, min(s.stop, fileEnd))
+  if at < fileEnd:
+    r.scan(d.toOpenArray(int(at), int(fileEnd) - 1), at)
 
 # ---------------------------------------------------------------------------
 # Entry points.
@@ -760,7 +795,7 @@ func readExecProtocolsFrom*(data: openArray[char]; image = "<memory>";
       if not r.readPe(data):
         discard r.readWasm(data)
   if r.recordsSeen == 0 and not options.skipScan:
-    r.scan(data)
+    r.scanOutsideDescriptors(data)
   for doc in r.result.documents:
     for id in doc.ids:
       if id notin r.result.ids:

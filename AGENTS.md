@@ -47,7 +47,9 @@ nothing but the Nim compiler and its standard library.
 - `tests/test_reader_foreign_images.nim`: images of every format for other
   machines; notes merged; segments without section headers; universal
   slices; another owner not read (per mechanism); the `FDO` owner;
-  malformed records and documents; truncated and corrupted images.
+  malformed records and documents; the scan skipping other owners'
+  descriptors and kept off by a malformed record of the accepted owner;
+  truncated and corrupted images.
 - `tests/test_reader_scan.nim`: text images and the scan; unrecognised
   files.
 - `tests/test_writer_nim_programs.nim` (fixtures in `tests/fixtures/`): Nim
@@ -59,8 +61,9 @@ nothing but the Nim compiler and its standard library.
   note in either import order, the owner adopting a note written before it,
   two copies of the registry sharing it, and the refusals (an id added to a
   written note, two owners, a note written twice, a writer that is not the
-  owner, a malformed id); negative control: copies with other cache keys
-  write two notes.
+  owner, a malformed id, an owner imported after a library that answers at
+  start-up); negative controls: copies with other cache keys write two
+  notes, and a start-up library that does not say so is taken over.
 - `tests/test_suite_lists_agree.nim` keeps the three lists of test modules
   equal: the Justfile's `tests`, the nimble `test` task and `repro.nim`'s
   `execProtocolsTests`. A new test module goes into all three lists.

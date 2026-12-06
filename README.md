@@ -177,7 +177,11 @@ each id once, whatever the order in which the program imports them:
 - Any other library adds its ids, and writes the note itself
   (`programNote`) only when `programNoteOwner()` is empty. It then also refuses,
   with exit code 64, an `--exec-protocol=<id>` whose id the note does not
-  list.
+  list. A library that answers its ids from its own start-up code, before
+  the program's main code runs (a test framework that runs a test-only
+  program's tests when it is initialised), passes
+  `programNote(writer, ids, where, answersAtStartup = true)`, naming itself
+  by the module a program imports.
 
 The compiler reads a program's statements in order and runs nothing at the
 end of a compile, so a library cannot wait for libraries imported after it.
@@ -185,15 +189,24 @@ When a library writes the note before the owner is imported, the note is
 fixed: an owner that then writes the same ids writes nothing more (the note
 in place is the program's note), and an owner or `addProgramProtocol` that
 would add another id stops the compile with a message naming where the note
-was written and the fix, to import the owner's module before it. A second
-note is never written. Two owners, a note written twice by one writer, and
-a library that writes a note the owner claimed also stop the compile.
+was written and the fix, to import the owner's module before it. When the
+note was written by a library that answers at start-up, the owner's claim
+stops the compile whatever the ids, naming both modules: that library
+would answer before the owner's code ran, and the program would have two
+answerers. A second note is never written. Two owners, a note written twice
+by one writer, and a library that writes a note the owner claimed also stop
+the compile.
 
 The registry's state is kept in the compiler's `std/macrocache` under fixed
 keys, so two copies of these modules in one program (a standard library
-that vendors this package, and the package itself) share it. The readers
-(`programProtocols`, `programNoteOwner`, `noteWritten`) are templates and the rest
-compile-time procedures, called from a macro or a `static:` block.
+that vendors this package, and the package itself) share it. Whether the
+note's writer answers at start-up has a key of its own, which a copy from
+before `answersAtStartup` never sets: with such a copy the owner takes the
+note over as it always did. The refusal is made by the copy that runs the
+owner's claim, so it holds once both the owner's copy and the writer's copy
+know the flag. The readers (`programProtocols`, `programNoteOwner`,
+`noteWritten`) are templates and the rest compile-time procedures, called
+from a macro or a `static:` block.
 
 ## Reading the note
 
@@ -205,10 +218,13 @@ compile-time procedures, called from a macro or a `static:` block.
    are no section headers; in Mach-O (thin, or universal per slice)
    `__TEXT,__xproto`; in PE `.xproto`; in WebAssembly every custom section
    `exec-protocols`. Zero bytes after the last record are padding.
-2. **Scan.** Only when step 1 found no record, scans the bytes for
-   `exec-protocols/` and reads from there to the first empty line. An
-   occurrence that does not give a valid document is skipped. This reads
-   text images and programs whose toolchain cannot place a section.
+2. **Scan.** Only when step 1 found no record of an accepted owner and
+   type, valid or malformed, scans the bytes for `exec-protocols/` and
+   reads from there to the first empty line. It skips the descriptor bytes
+   of every well-formed note record step 1 walked, whatever its owner, so a
+   note under another owner is not found by the scan either. An occurrence
+   that does not give a valid document is skipped. This reads text images
+   and programs whose toolchain cannot place a section.
 3. **Merge.** The result's `ids` are the union of every valid document's
    known ids, sorted, each once. The order of the notes means nothing.
 

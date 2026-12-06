@@ -6,7 +6,9 @@
 ## which claims the note when imported and writes it later, as an
 ## entry-point library does), a library that answers a protocol itself
 ## (``contrib_lib``, which writes the note when no owner claimed it, as a
-## command-line library does), and programs that use them in each order.
+## command-line library does), a library that answers a protocol from its
+## own start-up code (``startup_lib``, as a test framework does in a
+## test-only program), and programs that use them in each order.
 ## They are built with the compiler that runs this test, and their notes are
 ## read back from the binaries with this package's reader; the programs that
 ## must not compile are compiled and their messages checked. The fixture
@@ -19,7 +21,11 @@
 ## Negative controls: two copies of the registry whose cache keys differ
 ## (the copy edited by the test) do not share it, and the program then
 ## carries two notes, which shows that the vendored case's single note
-## comes from the shared keys.
+## comes from the shared keys. The same program whose start-up library does
+## not say it answers at start-up (a ``-d:`` of the fixture's) compiles,
+## its note taken over by the owner, which shows that the refusal comes
+## from ``answersAtStartup``; that is also how a copy of the registry from
+## before ``answersAtStartup`` behaves.
 
 import std/[os, strutils, unittest]
 import exec_protocols
@@ -116,6 +122,10 @@ suite "one note, in either order":
     check p.documents.len == 1
     check p.ids == @[completeRequestProtocol]
 
+  test "the owner imported before a library that answers at start-up":
+    check oneNote(compileNim(fixtures / "startup_owner_first.nim",
+      "startup_owner_first")) == @[testProtocol]
+
   test "two copies of the registry in one program share it":
     let dir = buildDir("registry-vendored-src")
     vendoredCopy(dir)
@@ -159,6 +169,27 @@ suite "the compile stops":
       "Protocol Note, but owner_lib claimed it; add the ids with " &
       "addProgramProtocol" in compileFails("fail_not_owner")
 
+  test "the owner imported after a library that answers at start-up":
+    let o = compileFails("fail_startup_first")
+    check "owner_lib (owner_lib) answers this program's protocols, but " &
+      "startup_lib was imported before owner_lib: it already wrote the " &
+      "program's Executable Protocol Note at " in o
+    check "startup_lib.nim(25, 18), listing test/1, and answers test/1 " &
+      "itself when the program starts, so the program would have two " &
+      "answerers; import owner_lib (or a module that imports it) before " &
+      "startup_lib (or before the first module that imports it)" in o
+
+  test "the same, with the library's copy of the registry":
+    let dir = buildDir("registry-vendored-startup-src")
+    vendoredCopy(dir)
+    let r = compileNimFails(dir / "vendored_startup_program.nim",
+      "registry-vendored-startup")
+    checkpoint r.output
+    check r.code != 0
+    check not r.timedOut
+    check "owner_lib (owner_lib) answers this program's protocols, but " &
+      "vendored_startup was imported before owner_lib" in r.output
+
   test "a malformed id":
     check "contrib_lib's answer: 'Test/1' is not a protocol id" in
       compileFails("fail_bad_id")
@@ -172,6 +203,19 @@ suite "negative controls":
       "vendored_program_other_keys"))
     check p.documents.len == 2
     check p.ids == @[completeRequestProtocol, testProtocol]
+
+  test "a start-up library that does not say so: the owner takes the note":
+    check oneNote(compileNim(fixtures / "fail_startup_first.nim",
+      "startup_first_unmarked",
+      flags = ["-d:startupLibAnswersAtStartup=false"])) == @[testProtocol]
+
+  test "copies with other cache keys: no refusal, and two notes":
+    let dir = buildDir("registry-vendored-startup-other-keys-src")
+    vendoredCopy(dir, keySuffix = "-other")
+    let p = readExecProtocols(compileNim(dir / "vendored_startup_program.nim",
+      "vendored_startup_program_other_keys"))
+    check p.documents.len == 2
+    check p.ids == @[testProtocol]
 
   test "the fixture libraries write nothing unless they are used":
     check readExecProtocols(compileNim(fixtures / "owner_lib.nim",

@@ -22,12 +22,19 @@
 ## writes such a file; it shows that the reader walks note bytes a bounded
 ## number of times however many headers point at them.
 ##
-## Negative controls: per mechanism (ELF sections, ELF segments, Mach-O, PE,
-## WebAssembly) an image whose record has another owner is not read as a
-## note. Because a record's descriptor is the document's own bytes, the scan
-## then finds the document as text; the controls therefore check both that
-## no record is taken (``sources``) and that with the scan off nothing is
-## found.
+## Negative controls: per mechanism (ELF sections, ELF segments, Mach-O thin
+## and universal, PE, WebAssembly) an image whose record has another owner
+## is not read as a note. A record's descriptor is the document's own bytes,
+## so the scan skips the descriptor of every well-formed record the reader
+## walked, whatever its owner; the controls check that the image then
+## declares nothing at all, with the scan on. They are paired with an image
+## that carries the same foreign record and a document as plain data
+## (``textUnit``), which the scan does find: the skip covers the
+## descriptors, not the image.
+##
+## The scan runs only when the image has no record of an accepted owner:
+## one malformed record of the accepted owner, of any kind, keeps a valid
+## document carried as data from being read.
 
 import std/[os, strutils, unittest]
 import exec_protocols
@@ -39,6 +46,28 @@ proc otherOwnerUnit(format: ObjectFormat; ids: openArray[string];
   ## carrying a valid document.
   rawUnit(format, formatRecord(formatDocument(ids), bigEndian,
     owner = "OTHERPROT"))
+
+proc textUnit(text: string): string =
+  ## A C unit that carries ``text`` as data, outside any note section: a
+  ## string constant the linker keeps (``used``), as a program whose
+  ## toolchain cannot place a section carries its document.
+  var lit = ""
+  for c in text:
+    case c
+    of '\n': lit.add("\\n")
+    of '"', '\\': lit.add('\\'); lit.add(c)
+    else: lit.add(c)
+  "__attribute__((used)) const char testText" & $text.len & "[] = \"" & lit &
+    "\";\n"
+
+proc buildFor(format: ObjectFormat; name: string;
+              units: openArray[string]): string =
+  ## An image of ``format`` for a machine other than this host's.
+  case format
+  of ofElf: buildElf(name, "x86_64-linux-gnu", units)
+  of ofMachO: buildMachO(name, "arm64", units)
+  of ofPe: buildPe(name, "x86_64-pc-windows-msvc", units)
+  of ofWasm: buildWasm(name, units)
 
 proc stripSections(image, name: string): string =
   ## A copy of ``image`` without section headers (llvm-objcopy
@@ -83,12 +112,15 @@ suite "ELF images for other machines":
       let image = buildElf("elf-other-" & target, target,
         [otherOwnerUnit(ofElf, [testProtocol], big)])
       check readExecProtocols(image, withoutScan()).ids.len == 0
+      # Nor found by the scan: its descriptor is skipped.
       let p = readExecProtocols(image)
-      check nsElfSection notin p.sources
-      check p.sources == @[nsScan]       # the document's bytes, as text
+      check p.documents.len == 0
+      check p.ids.len == 0
+      check p.diagnostics.len == 0
       let bare = stripSections(image, "elf-other-nosh-" & target)
-      check readExecProtocols(bare, withoutScan()).ids.len == 0
-      check nsElfSegment notin readExecProtocols(bare).sources
+      let q = readExecProtocols(bare)
+      check q.documents.len == 0
+      check q.diagnostics.len == 0
 
 suite "Mach-O images":
 
@@ -122,11 +154,19 @@ suite "Mach-O images":
       check d.offset >= pf.slices[d.slice].offset
     # ``-dead_strip`` was on: the record survived it because it is used.
 
-  test "another owner is not a note":
+  test "another owner is not a note, thin or universal":
     let image = buildMachO("macho-other", "arm64",
       [otherOwnerUnit(ofMachO, [testProtocol])])
     check readExecProtocols(image, withoutScan()).ids.len == 0
-    check nsMachOSection notin readExecProtocols(image).sources
+    check readExecProtocols(image).documents.len == 0
+    let x86 = buildMachO("macho-other-x86_64", "x86_64",
+      [otherOwnerUnit(ofMachO, [helpJsonProtocol])])
+    let fat = buildUniversal("macho-other-universal", [x86, image])
+    let p = readExecProtocols(fat)
+    check p.format == ifMachOUniversal
+    check p.slices.len == 2
+    check p.documents.len == 0
+    check p.diagnostics.len == 0
 
   test "a big-endian Mach-O file (constructed; see the header)":
     proc be32(v: int): string =
@@ -173,7 +213,7 @@ suite "PE images":
     let image = buildPe("pe-other", "x86_64-pc-windows-gnu",
       [otherOwnerUnit(ofPe, [testProtocol])])
     check readExecProtocols(image, withoutScan()).ids.len == 0
-    check nsPeSection notin readExecProtocols(image).sources
+    check readExecProtocols(image).documents.len == 0
 
 suite "WebAssembly modules":
 
@@ -190,7 +230,7 @@ suite "WebAssembly modules":
   test "another owner is not a note":
     let image = buildWasm("wasm-other", [otherOwnerUnit(ofWasm, [testProtocol])])
     check readExecProtocols(image, withoutScan()).ids.len == 0
-    check nsWasmSection notin readExecProtocols(image).sources
+    check readExecProtocols(image).documents.len == 0
 
   test "a removed custom section leaves no note":
     let image = buildWasm("wasm-removed", [noteUnit([testProtocol])])
@@ -200,6 +240,59 @@ suite "WebAssembly modules":
     let p = readExecProtocols(stripped)
     check p.ids.len == 0
     check p.documents.len == 0
+
+suite "when the scan runs, and what it skips":
+
+  for format in ObjectFormat:
+    test $format & ": a document carried as data is found beside another " &
+        "owner's note, whose descriptor is not":
+      let text = docText("1", helpJsonProtocol)
+      let image = buildFor(format, "scan-beside-other-" & $format, [
+        otherOwnerUnit(format, [testProtocol]), textUnit(text)])
+      let bytes = readFile(image)
+      let at = bytes.find(text)
+      check at >= 0
+      check bytes.find(text, at + 1) < 0
+      let p = readExecProtocols(image)
+      check p.ids == @[helpJsonProtocol]
+      check p.sources == @[nsScan]
+      check p.diagnostics.len == 0
+      # The scan reads each stretch between skipped descriptors on its own;
+      # the offset it reports is still the document's place in the file.
+      check p.documents.len == 1 and p.documents[0].offset == int64(at)
+
+    test $format & ": a malformed record of the accepted owner keeps the " &
+        "scan off":
+      # The descriptor's NUL overwritten: descsz still counts it.
+      var noNul = formatRecord(docText("1", completeRequestProtocol))
+      noNul[^4 .. ^1] = "xxxx"
+      let text = docText("1", helpJsonProtocol)
+      let image = buildFor(format, "scan-off-malformed-" & $format, [
+        rawUnit(format, noNul), textUnit(text)])
+      check fileHas(image, text)
+      let p = readExecProtocols(image)
+      check p.ids.len == 0
+      check p.documents.len == 0
+      check p.kinds == @[dkMalformedRecord]
+
+  test "every kind of malformed or unread record of the accepted owner " &
+      "keeps the scan off (ELF)":
+    let text = docText("1", helpJsonProtocol)
+    var pastEnd = formatRecord(formatDocument([completeRequestProtocol]))
+    pastEnd[4 ..< 8] = "\0\x10\0\0"      # descsz 4096: past the section
+    for (name, record, kind) in [
+        ("document", formatRecord(docText("1", "test/1\r")),
+         dkMalformedDocument),
+        ("major", formatRecord(docText("2", testProtocol)), dkUnknownMajor),
+        ("past-end", pastEnd, dkMalformedRecord)]:
+      let image = buildElf("scan-off-" & name, "x86_64-linux-gnu",
+        [rawUnit(ofElf, record), textUnit(text)])
+      checkpoint name
+      check fileHas(image, text)
+      let p = readExecProtocols(image)
+      check p.ids.len == 0
+      check p.documents.len == 0
+      check p.kinds == @[kind]
 
 suite "the owner the UAPI group may register":
 
