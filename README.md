@@ -167,8 +167,8 @@ code that answers it. Such libraries write the note through
 `exec_protocols/registry`, so that the program carries one note, listing
 each id once, whatever the order in which the program imports them:
 
-- `addProgramProtocol(id, by)` adds an id the program's own start-up code
-  answers; `programProtocols()` lists them, in the order added, each once.
+- `addProgramProtocol(id, by)` adds an id the program answers;
+  `programProtocols()` lists them, in the order added, each once.
 - An **owner**, a library that controls a later point of the program where
   every id is known (an entry-point library's `main:` block), calls
   `claimNoteOwner(owner, module)` at the top level of its module, so the
@@ -177,36 +177,32 @@ each id once, whatever the order in which the program imports them:
 - Any other library adds its ids, and writes the note itself
   (`programNote`) only when `programNoteOwner()` is empty. It then also refuses,
   with exit code 64, an `--exec-protocol=<id>` whose id the note does not
-  list. A library that answers its ids from its own start-up code, before
-  the program's main code runs (a test framework that runs a test-only
-  program's tests when it is initialised), passes
-  `programNote(writer, ids, where, answersAtStartup = true)`, naming itself
-  by the module a program imports.
+  list.
+
+Every such library answers from the program's main code, never from its
+own start-up code (the code that runs when its module is initialised): a
+command-line library's answer is the program's own parser, and a test
+framework registers its tests where they are declared and runs them only
+when the library that owns the program's arguments asks for them, or
+itself after the program's main code has run. So whichever library writes
+the note, the program has one answerer.
 
 The compiler reads a program's statements in order and runs nothing at the
 end of a compile, so a library cannot wait for libraries imported after it.
 When a library writes the note before the owner is imported, the note is
 fixed: an owner that then writes the same ids writes nothing more (the note
-in place is the program's note), and an owner or `addProgramProtocol` that
-would add another id stops the compile with a message naming where the note
-was written and the fix, to import the owner's module before it. When the
-note was written by a library that answers at start-up, the owner's claim
-stops the compile whatever the ids, naming both modules: that library
-would answer before the owner's code ran, and the program would have two
-answerers. A second note is never written. Two owners, a note written twice
-by one writer, and a library that writes a note the owner claimed also stop
-the compile.
+in place is the program's note, and the owner answers), and an owner or
+`addProgramProtocol` that would add another id stops the compile with a
+message naming where the note was written and the fix, to import the
+owner's module before it. A second note is never written. Two owners, a
+note written twice by one writer, and a library that writes a note the
+owner claimed also stop the compile.
 
 The registry's state is kept in the compiler's `std/macrocache` under fixed
 keys, so two copies of these modules in one program (a standard library
-that vendors this package, and the package itself) share it. Whether the
-note's writer answers at start-up has a key of its own, which a copy from
-before `answersAtStartup` never sets: with such a copy the owner takes the
-note over as it always did. The refusal is made by the copy that runs the
-owner's claim, so it holds once both the owner's copy and the writer's copy
-know the flag. The readers (`programProtocols`, `programNoteOwner`,
-`noteWritten`) are templates and the rest compile-time procedures, called
-from a macro or a `static:` block.
+that vendors this package, and the package itself) share it. The readers
+(`programProtocols`, `programNoteOwner`, `noteWritten`) are templates and the rest
+compile-time procedures, called from a macro or a `static:` block.
 
 ## Reading the note
 

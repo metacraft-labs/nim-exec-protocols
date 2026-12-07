@@ -61,9 +61,8 @@ nothing but the Nim compiler and its standard library.
   note in either import order, the owner adopting a note written before it,
   two copies of the registry sharing it, and the refusals (an id added to a
   written note, two owners, a note written twice, a writer that is not the
-  owner, a malformed id, an owner imported after a library that answers at
-  start-up); negative controls: copies with other cache keys write two
-  notes, and a start-up library that does not say so is taken over.
+  owner, a malformed id); negative control: copies with other cache keys
+  write two notes.
 - `tests/test_suite_lists_agree.nim` keeps the three lists of test modules
   equal: the Justfile's `tests`, the nimble `test` task and `repro.nim`'s
   `execProtocolsTests`. A new test module goes into all three lists.
