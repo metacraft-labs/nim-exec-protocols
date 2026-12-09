@@ -7,6 +7,12 @@
 ## entry-point library does), a library that answers a protocol itself
 ## (``contrib_lib``, which writes the note when no owner claimed it, as a
 ## command-line library does), and programs that use them in each order.
+## The entry points have fixtures of their own: ``entries_lib`` declares
+## entries as an entry-point library does (combinable, or, for an entry
+## that replaces the program's ``main``, not), ``cmdline_lib`` the
+## program's own command line as ``main``, and ``sole_lib`` a test
+## framework's ``tests`` entry that cannot be combined, declared by every
+## suite; programs combine them in every order.
 ## They are built with the compiler that runs this test, and their notes are
 ## read back from the binaries with this package's reader; the programs that
 ## must not compile are compiled and their messages checked. The fixture
@@ -19,7 +25,8 @@
 ## Negative controls: two copies of the registry whose cache keys differ
 ## (the copy edited by the test) do not share it, and the program then
 ## carries two notes, which shows that the vendored case's single note
-## comes from the shared keys.
+## comes from the shared keys; the same holds for the entry points, whose
+## refusal across two copies goes away when their keys differ.
 
 import std/[os, strutils, unittest]
 import exec_protocols
@@ -35,6 +42,15 @@ proc register(): tuple[ids: seq[string]; owner: string; written: bool]
   (programProtocols(), programNoteOwner(), noteWritten())
 
 const registered = register()
+
+proc registerEntries(): seq[ProgramEntry] {.compileTime.} =
+  addProgramEntry("main", "the test", combinable = true)
+  addProgramEntry("complete", "the test", combinable = true)
+  addProgramEntry("main", "another library", combinable = true)
+  addProgramEntry("complete", "the test", combinable = true)
+  programEntries()
+
+const entriesRegistered = registerEntries()
 
 # The two helpers below are templates, not procedures: `check` marks the
 # running test as failed only where it expands inside the test's body; in a
@@ -96,6 +112,13 @@ suite "registration":
     check noteOwner == "EXECPROTO"
     const owner = noteOwner
     check owner.len == 9
+
+  test "entry points: in the order declared, a combinable name once":
+    check entriesRegistered == @[
+      (name: "main", by: "the test", place: "(unknown position)",
+        combinable: true),
+      (name: "complete", by: "the test", place: "(unknown position)",
+        combinable: true)]
 
 suite "one note, in either order":
 
@@ -163,7 +186,151 @@ suite "the compile stops":
     check "contrib_lib's answer: 'Test/1' is not a protocol id" in
       compileFails("fail_bad_id")
 
+suite "entry points that can share the program":
+
+  test "two names, and main declared by two libraries, compile":
+    let image = compileNim(fixtures / "entries_combinable.nim",
+      "entries_combinable")
+    check mustRun(image, []) ==
+      "main combinable cmdline_lib's ownCommandLine (cmdline_lib)\n" &
+      "complete combinable entries_lib's entry (entries_lib)\n\n"
+
+  test "an entry that cannot be combined, alone and declared twice":
+    let image = compileNim(fixtures / "entries_sole_alone.nim",
+      "entries_sole_alone")
+    check mustRun(image, []) ==
+      "tests alone sole_lib's soleSuite (sole_lib)\n\n"
+    check oneNote(image) == @[testProtocol]
+
+  test "declared from templates and generics, beside a when branch":
+    let image = compileNim(fixtures / "entries_sole_instantiated.nim",
+      "entries_sole_instantiated")
+    check mustRun(image, []) ==
+      "tests alone sole_lib's soleSuite (sole_lib)\n\n"
+
+suite "an entry that cannot be combined stops the compile":
+  # Each message names the entry being declared and its library and place,
+  # then the entry already declared and its library and place, then the
+  # entry that needs an executable of its own.
+
+  test "declared first, then a combinable entry":
+    let o = compileFails("fail_sole_then_entry")
+    check "entries_lib's entry (entries_lib) declares the entry point " &
+      "'main' at " in o
+    check "fail_sole_then_entry.nim(9, 7), but sole_lib's soleSuite " &
+      "(sole_lib) already declared the entry point 'tests' at " in o
+    check "fail_sole_then_entry.nim(7, 11): 'tests' (sole_lib's soleSuite " &
+      "(sole_lib)) cannot be combined with any other entry point in one " &
+      "executable; give it an executable of its own, one that does not " &
+      "also have the entry point 'main' declared by entries_lib's entry " &
+      "(entries_lib)" in o
+
+  test "declared second, after a combinable entry":
+    let o = compileFails("fail_entry_then_sole")
+    check "sole_lib's soleSuite (sole_lib) declares the entry point " &
+      "'tests' at " in o
+    check "fail_entry_then_sole.nim(8, 11), but entries_lib's entry " &
+      "(entries_lib) already declared the entry point 'main' at " in o
+    check "fail_entry_then_sole.nim(7, 7): 'tests' (sole_lib's soleSuite " &
+      "(sole_lib)) cannot be combined with any other entry point in one " &
+      "executable; give it an executable of its own, one that does not " &
+      "also have the entry point 'main' declared by entries_lib's entry " &
+      "(entries_lib)" in o
+
+  test "the command line, then a module that declares it":
+    let o = compileFails("fail_cmdline_then_sole_module")
+    check "sole_lib's soleSuite (sole_lib) declares the entry point " &
+      "'tests' at " in o
+    check "sole_module.nim(6, 11), but cmdline_lib's ownCommandLine " &
+      "(cmdline_lib) already declared the entry point 'main' at " in o
+    check "fail_cmdline_then_sole_module.nim(6, 16): 'tests'" in o
+
+  test "a module that declares it, then the command line":
+    let o = compileFails("fail_sole_module_then_cmdline")
+    check "cmdline_lib's ownCommandLine (cmdline_lib) declares the entry " &
+      "point 'main' at " in o
+    check "fail_sole_module_then_cmdline.nim(7, 16), but sole_lib's " &
+      "soleSuite (sole_lib) already declared the entry point 'tests' at " in o
+    check "sole_module.nim(6, 11): 'tests' (sole_lib's soleSuite " &
+      "(sole_lib)) cannot be combined" in o
+    check "the entry point 'main' declared by cmdline_lib's " &
+      "ownCommandLine (cmdline_lib)" in o
+
+  test "two entries that cannot be combined":
+    let o = compileFails("fail_two_sole")
+    check "entries_lib's soleEntry (entries_lib) declares the entry point " &
+      "'fuzz-parse' at " in o
+    check "but sole_lib's soleSuite (sole_lib) already declared the entry " &
+      "point 'tests' at " in o
+    check "neither can be combined with another entry point in one " &
+      "executable; give each an executable of its own" in o
+
+  test "the same name, not combinable, declared by two libraries":
+    let o = compileFails("fail_sole_same_name")
+    check "entries_lib's soleEntry (entries_lib) declares the entry point " &
+      "'tests' at " in o
+    check "but sole_lib's soleSuite (sole_lib) already declared the entry " &
+      "point 'tests' at " in o
+    check "neither can be combined" in o
+
+  test "the same name, not combinable, then combinable":
+    let o = compileFails("fail_sole_then_combinable_same_name")
+    check "entries_lib's entry (entries_lib) declares the entry point " &
+      "'tests' at " in o
+    check "but sole_lib's soleSuite (sole_lib) already declared the entry " &
+      "point 'tests' at " in o
+    check "'tests' (sole_lib's soleSuite (sole_lib)) cannot be combined " &
+      "with any other entry point in one executable; give it an " &
+      "executable of its own, one that does not also have the entry " &
+      "point 'tests' declared by entries_lib's entry (entries_lib)" in o
+
+  test "the same name, combinable, then not combinable":
+    let o = compileFails("fail_combinable_then_sole_same_name")
+    check "sole_lib's soleSuite (sole_lib) declares the entry point " &
+      "'tests' at " in o
+    check "but entries_lib's entry (entries_lib) already declared the " &
+      "entry point 'tests' at " in o
+    check "'tests' (sole_lib's soleSuite (sole_lib)) cannot be combined" in o
+
+  test "across two copies of the registry":
+    let dir = buildDir("registry-vendored-sole-src")
+    vendoredCopy(dir)
+    let r = compileNimFails(dir / "vendored_sole_program.nim",
+      "registry-vendored-sole")
+    checkpoint r.output
+    check r.code != 0
+    check not r.timedOut
+    check "vendored_sole's vendoredSoleSuite (vendored_sole) declares the " &
+      "entry point 'tests' at " in r.output
+    check "but entries_lib's entry (entries_lib) already declared the " &
+      "entry point 'main' at " in r.output
+
+  test "across two copies of the registry, the copy's entry first":
+    let dir = buildDir("registry-vendored-sole-first-src")
+    vendoredCopy(dir)
+    let r = compileNimFails(dir / "vendored_sole_first_program.nim",
+      "registry-vendored-sole-first")
+    checkpoint r.output
+    check r.code != 0
+    check not r.timedOut
+    check "entries_lib's entry (entries_lib) declares the entry point " &
+      "'main' at " in r.output
+    check "but vendored_sole's vendoredSoleSuite (vendored_sole) already " &
+      "declared the entry point 'tests' at " in r.output
+    check "'tests' (vendored_sole's vendoredSoleSuite (vendored_sole)) " &
+      "cannot be combined" in r.output
+
+  test "a malformed entry name":
+    check "entries_lib's entry (entries_lib): 'Main' is not an entry " &
+      "point name" in compileFails("fail_bad_entry_name")
+
 suite "negative controls":
+
+  test "copies with other cache keys do not share the entry points":
+    let dir = buildDir("registry-vendored-sole-other-keys-src")
+    vendoredCopy(dir, keySuffix = "-other")
+    discard compileNim(dir / "vendored_sole_program.nim",
+      "vendored_sole_program_other_keys")
 
   test "copies with other cache keys do not share the registry: two notes":
     let dir = buildDir("registry-vendored-other-keys-src")

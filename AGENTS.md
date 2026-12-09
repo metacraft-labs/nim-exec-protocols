@@ -36,8 +36,10 @@ nothing but the Nim compiler and its standard library.
   and the emitted code (`noteCSource`, `noteJsSource`).
 - `src/exec_protocols/registry.nim`: the program's one note, shared by the
   libraries that answer protocols on its first argument
-  (`addProgramProtocol`, `claimNoteOwner`, `programNote`); its state is in
-  `std/macrocache`, so vendored copies share it.
+  (`addProgramProtocol`, `claimNoteOwner`, `programNote`), and the
+  program's entry points with whether each can be combined
+  (`addProgramEntry`); its state is in `std/macrocache`, so vendored copies
+  share it.
 - `src/exec_protocols/reader.nim`: `readExecProtocols` (ELF, Mach-O, PE,
   WebAssembly, the scan, validation, the merge).
 - `tests/harness.nim`: tool discovery, compiling Nim programs, building
@@ -61,8 +63,12 @@ nothing but the Nim compiler and its standard library.
   note in either import order, the owner adopting a note written before it,
   two copies of the registry sharing it, and the refusals (an id added to a
   written note, two owners, a note written twice, a writer that is not the
-  owner, a malformed id); negative control: copies with other cache keys
-  write two notes.
+  owner, a malformed id); entry points that can be combined, one that
+  cannot alone and declared again (twice, and from templates and
+  generics), and every combination with one that cannot, in both orders,
+  across modules and across two copies of the registry, each message
+  checked; negative controls: copies with other cache keys write two notes
+  and do not share the entry points.
 - `tests/test_suite_lists_agree.nim` keeps the three lists of test modules
   equal: the Justfile's `tests`, the nimble `test` task and `repro.nim`'s
   `execProtocolsTests`. A new test module goes into all three lists.

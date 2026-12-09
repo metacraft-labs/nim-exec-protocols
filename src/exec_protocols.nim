@@ -21,7 +21,9 @@
 ##   note in the program being compiled.
 ## * ``exec_protocols/registry``: the program's one note, shared by the
 ##   libraries that answer protocols on its first argument
-##   (``addProgramProtocol``, ``claimNoteOwner``, ``programNote``).
+##   (``addProgramProtocol``, ``claimNoteOwner``, ``programNote``), and the
+##   program's entry points, each stating whether it can be combined with
+##   others in one executable (``addProgramEntry``).
 ## * ``exec_protocols/reader``: ``readExecProtocols``, which reads a
 ##   program's note from its file (ELF, Mach-O, PE, WebAssembly, text).
 ##

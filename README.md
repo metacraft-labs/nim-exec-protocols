@@ -179,13 +179,37 @@ each id once, whatever the order in which the program imports them:
   with exit code 64, an `--exec-protocol=<id>` whose id the note does not
   list.
 
-Every such library answers from the program's main code, never from its
-own start-up code (the code that runs when its module is initialised): a
-command-line library's answer is the program's own parser, and a test
-framework registers its tests where they are declared and runs them only
-when the library that owns the program's arguments asks for them, or
-itself after the program's main code has run. So whichever library writes
-the note, the program has one answerer.
+Each library also declares the entry points it puts in the program, and
+whether each can be combined with other entry points in one executable:
+`addProgramEntry(name, by, combinable)`, where `name` is the entry (`main`
+for the program's own command line, `tests`, `complete`, ...) and `by`
+names the declaring library and statement for messages. An entry-point
+library's entries and a command-line library's `main` can be combined:
+they answer from the program's main code, where the owner dispatches. An
+entry that cannot be combined, such as a test framework that owns a
+test-only program's arguments and answers from its own start-up code, or a
+fuzzing target that replaces the program's `main`, must be the program's
+only entry point:
+
+- two combinable declarations of one name are one entry, whichever
+  libraries made them, and the same declaration again (the same name, `by`
+  and combinability) changes nothing, so a library passes the same `by` at
+  every declaration and gives each statement's place in the optional
+  `where` node;
+- any other declaration stops the compile when it, or an entry already
+  declared, cannot be combined: another name, the same name declared by
+  another library, or the same name declared once combinable and once not.
+
+The check runs at every declaration, so the compile stops at the second of
+the two whichever comes first, with a message that names both entries, both
+libraries and both places, and the entry that needs an executable of its
+own. No library checks for another by name. `programEntries()` lists the
+declarations. A library declares its entries before it adds its ids or
+writes the note, so that a program combining entries that cannot be
+combined stops at this check, with this message. Whether an entry can be
+combined is not written into the note, which lists protocol ids only. So a program has one answerer: the
+libraries whose entries can be combined answer from its main code, and a
+library that answers from its start-up code is alone in its program.
 
 The compiler reads a program's statements in order and runs nothing at the
 end of a compile, so a library cannot wait for libraries imported after it.
@@ -200,9 +224,14 @@ owner claimed also stop the compile.
 
 The registry's state is kept in the compiler's `std/macrocache` under fixed
 keys, so two copies of these modules in one program (a standard library
-that vendors this package, and the package itself) share it. The readers
-(`programProtocols`, `programNoteOwner`, `noteWritten`) are templates and the rest
-compile-time procedures, called from a macro or a `static:` block.
+that vendors this package, and the package itself) share it. Each key ends
+in a version that changes only with the meaning of what it holds, so two
+copies of different revisions share every key both know. A copy from before
+`addProgramEntry` shares the protocols and the note with a newer one but
+declares no entry, so the combining check covers the libraries that declare
+through a copy that has it. The readers (`programProtocols`,
+`programNoteOwner`, `noteWritten`, `programEntries`) are templates and the
+rest compile-time procedures, called from a macro or a `static:` block.
 
 ## Reading the note
 
@@ -265,7 +294,7 @@ type for this record, add `AcceptedOwner(name: fdoOwner, noteType: <type>)` to
 | `exec_protocols/payload`  | `formatDocument`, `parseDocument`, `documentEnd`, `maxDocumentBytes`                                                                                                      |
 | `exec_protocols/record`   | the owner, type and section names, `formatRecord`                                                                                                                         |
 | `exec_protocols/writer`   | `embedExecProtocols`, `execProtocolNote`, `noteCSource`, `noteJsSource`                                                                                                   |
-| `exec_protocols/registry` | `addProgramProtocol`, `programProtocols`, `claimNoteOwner`, `programNoteOwner`, `noteWritten`, `programNote`                                                              |
+| `exec_protocols/registry` | `addProgramProtocol`, `programProtocols`, `claimNoteOwner`, `programNoteOwner`, `noteWritten`, `programNote`, `addProgramEntry`, `programEntries`, `ProgramEntry`         |
 | `exec_protocols/reader`   | `readExecProtocols`, `readExecProtocolsFrom`, `ReadOptions`, `ExecProtocols`, `answers`, `foundByScan`, `diagnosticLines`                                                 |
 
 ## Contributing
