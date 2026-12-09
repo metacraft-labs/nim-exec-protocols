@@ -61,7 +61,9 @@ nothing but the Nim compiler and its standard library.
   a malformed id stops the compile; a reader's own binary is not a note.
 - `tests/test_registry.nim` (fixtures in `tests/fixtures/registry/`): one
   note in either import order, the owner adopting a note written before it,
-  two copies of the registry sharing it, and the refusals (an id added to a
+  two copies of the registry sharing it, the note written from a
+  procedure's body (and none from a procedure never called), and the
+  refusals (an id added to a
   written note, two owners, a note written twice, a writer that is not the
   owner, a malformed id); entry points that can be combined, one that
   cannot alone and declared again (twice, and from templates and

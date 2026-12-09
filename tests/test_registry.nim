@@ -208,6 +208,29 @@ suite "entry points that can share the program":
     check mustRun(image, []) ==
       "tests alone sole_lib's soleSuite (sole_lib)\n\n"
 
+  test "the note written from a procedure's body (C and C++)":
+    # The first statement that writes the note expands in a procedure: its
+    # record is placed at the C file's scope, where it compiles, and is in
+    # the binary.
+    for backend in ["c", "cpp"]:
+      checkpoint backend
+      let image = compileNim(fixtures / "sole_in_routine.nim",
+        "sole_in_routine_" & backend, backend = backend)
+      check mustRun(image, []) ==
+        "tests alone sole_lib's soleSuite (sole_lib)\n\n"
+      check oneNote(image) == @[testProtocol]
+
+  test "a procedure never called carries no record":
+    # The limit of the above: the record is part of the procedure's code,
+    # which is generated only when the program calls it.
+    let image = compileNim(fixtures / "sole_in_routine.nim",
+      "sole_in_routine_never", flags = ["-d:neverCalled"])
+    check mustRun(image, []) ==
+      "tests alone sole_lib's soleSuite (sole_lib)\n\n"
+    let p = readExecProtocols(image)
+    check p.documents.len == 0
+    check p.ids.len == 0
+
 suite "an entry that cannot be combined stops the compile":
   # Each message names the entry being declared and its library and place,
   # then the entry already declared and its library and place, then the

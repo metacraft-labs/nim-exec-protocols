@@ -155,7 +155,10 @@ id stops the compile) and emits code that places one record:
 
 Several calls in one program, in one module or many, are legal; a reader
 takes the union of their ids. A macro that computes its ids calls
-`execProtocolNote(ids)` and returns its result. `noteCSource(document,
+`execProtocolNote(ids)` and returns its result, at a module's top level or
+in a routine's body: the record is placed at the C file's scope either way.
+In a routine it is part of the program only when the routine's code is
+generated, so a routine the program never calls carries no record. `noteCSource(document,
 symbol)` returns the C text itself, for a tool that generates C.
 
 ### One note per program

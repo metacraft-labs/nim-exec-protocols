@@ -257,7 +257,10 @@ proc claimNoteOwner*(owner, module: string) {.compileTime.} =
 proc programNote*(writer: string; ids: openArray[string];
                   where: NimNode = nil): NimNode {.compileTime.} =
   ## The statement that writes the program's one note, listing ``ids``, for
-  ## a macro to return at a module's top level (``execProtocolNote``).
+  ## a macro to return at a module's top level or in a routine's body
+  ## (``execProtocolNote``: the record is placed at the C file's scope
+  ## either way, and in a routine it is in the program only when the
+  ## routine's code is generated).
   ## ``writer`` names the library that writes it, for messages; the owner
   ## writes under the name it claimed the note with. ``where`` is a node of
   ## the caller's, whose position messages name.
