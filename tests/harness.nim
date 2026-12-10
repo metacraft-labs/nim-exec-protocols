@@ -103,6 +103,21 @@ proc docText*(header: string; lines: varargs[string]): string =
 
 proc magicText*(): string = magicHead & "protocols/"
 
+proc idsFilling*(bytes: int): seq[string] =
+  ## Well-formed ids whose document (``docText("1", ids)``) is exactly
+  ## ``bytes`` long, for ``bytes`` of 42 or more: ids of 12 bytes with their
+  ## LF, then one id that takes up the rest.
+  let fixed = docText("1").len
+  var left = bytes - fixed
+  doAssert left >= 24
+  var n = 0
+  while left >= 12 + 12:
+    result.add("p" & align($n, 8, '0') & "/1")
+    left -= 12
+    inc n
+  # 12 <= left < 24: one id of ``left - 1`` bytes and its LF.
+  result.add("q" & repeat('x', left - 4) & "/1")
+
 # ---------------------------------------------------------------------------
 # Nim programs.
 

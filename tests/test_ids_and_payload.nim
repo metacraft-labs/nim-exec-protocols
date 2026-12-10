@@ -244,3 +244,97 @@ suite "the record":
       let r = formatRecord(doc)
       check r.len == 24 + padTo4(doc.len + 1)
       check r.len mod 4 == 0
+
+suite "protocol ids: edges":
+
+  test "the name and the major of a malformed id are empty":
+    # Only a well-formed id has parts: a slash alone does not make one.
+    for id in ["test/01", "Test/1", "test/0", "te st/1", "test/1/2"]:
+      checkpoint id
+      check protocolName(id) == ""
+      check protocolMajor(id) == ""
+
+  test "the highest major whatever order the caller knows them in":
+    let listed = @["test/1", "test/2", "test/3"]
+    check highestListedMajor(listed, "test", [3, 1, 2]) == 3
+    check highestListedMajor(listed, "test", [2, 3, 1]) == 3
+    check highestListedMajor(@["test/1", "test/2"], "test", [3, 2, 1]) == 2
+
+  test "an argument is the invocation only with the whole prefix":
+    var id = "untouched"
+    for arg in ["+-exec-protocol=test/1", "x-exec-protocol=test/1",
+                "--exec-protocoL=test/1", "--exec_protocol=test/1",
+                " --exec-protocol=test/1"]:
+      checkpoint arg
+      check not parseExecProtocolArgument(arg, id)
+      check id == "untouched"
+
+suite "a document at the size limit":
+
+  test "a document of exactly maxDocumentBytes is formatted and parsed":
+    let ids = idsFilling(maxDocumentBytes)
+    let text = formatDocument(ids)
+    check text.len == maxDocumentBytes
+    check text == docText("1", ids)
+    let p = parseDocument(text)
+    check p.status == dsValid
+    check p.ids == ids
+    check p.problems.len == 0
+
+  test "one byte more is refused by both":
+    let ids = idsFilling(maxDocumentBytes + 1)
+    check docText("1", ids).len == maxDocumentBytes + 1
+    expect ValueError:
+      discard formatDocument(ids)
+    let p = parseDocument(docText("1", ids))
+    check p.status == dsMalformed
+    check p.problems.len == 1 and p.problems[0].kind == dpTooLong
+
+  test "documentEnd finds an empty line exactly at the limit, not past it":
+    let atLimit = docText("1", idsFilling(maxDocumentBytes))
+    for lead in ["", "junk "]:
+      checkpoint "lead " & $lead.len
+      let d = lead & atLimit & "more"
+      check documentEnd(d, lead.len) == lead.len + maxDocumentBytes
+    let over = docText("1", idsFilling(maxDocumentBytes + 1))
+    check documentEnd(over, 0) == -1
+    check documentEnd(over & "more", 0) == -1
+
+suite "where a problem is, and how it is shown":
+
+  test "a UTF-8 sequence cut off by the end of the bytes is reported":
+    # The bytes end inside a sequence: one start byte, no continuation. The
+    # parser reports it (a reader passes it a descriptor's bytes, which can
+    # end anywhere) and reads nothing past the end.
+    for bad in ["\xc3", "\xe2\x82", "\xf0\x9f\x98"]:
+      let text = magicText() & "1\ntest/1\n" & bad
+      checkpoint escape(bad)
+      let p = parseDocument(text)
+      check p.status == dsMalformed
+      check p.problems.len == 1
+      check p.problems[0].kind == dpNotUtf8
+      check p.problems[0].offset == text.len - bad.len
+
+  test "a problem's offset is its byte in the document":
+    let lines = ["test/1", "Bad Line", "help-json/1", "test/01"]
+    let text = docText("1", lines)
+    let p = parseDocument(text)
+    check p.problems.len == 2
+    check p.problems[0].offset == text.find("Bad Line")
+    check p.problems[1].offset == text.find("test/01")
+    check ("offset " & $text.find("Bad Line") & ": bad-id-line") in
+      $p.problems[0]
+    let cr = docText("1", "test/1", "help-json/1\r")
+    let q = parseDocument(cr)
+    check q.problems.len == 1
+    check q.problems[0].kind == dpControlByte
+    check q.problems[0].offset == cr.find('\r')
+
+  test "a report escapes the backslash, so an escape in it is not ambiguous":
+    # A line with the four characters \x01 is shown with its backslash
+    # escaped; a real control byte would be shown as \x01.
+    let p = parseDocument(docText("1", "a\\x01/1"))
+    check p.status == dsValid
+    check p.problems.len == 1
+    check "a\\x5cx01/1" in p.problems[0].detail
+    check "a\\x01" notin p.problems[0].detail
