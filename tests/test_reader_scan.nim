@@ -52,6 +52,17 @@ suite "the scan of a text image":
     check p.kinds == @[dkUnknownMajor]
     check p.diagnosticLines[0].contains("offset 0x5: unknown-major")
 
+  test "a diagnostic names its offset in hexadecimal, the most significant " &
+      "digit first":
+    for (at, hex) in [(0x12, "0x12"), (0x1a3, "0x1a3"), (0x10000, "0x10000")]:
+      let text = repeat('.', at) & docText("2", testProtocol)
+      let p = readExecProtocolsFrom(text, "far")
+      checkpoint hex
+      check p.kinds == @[dkUnknownMajor]
+      check p.diagnostics[0].offset == int64(at)
+      check p.diagnosticLines[0].startsWith("far: offset " & hex &
+        ": unknown-major")
+
   test "a malformed id line is ignored and reported, an unknown id silently":
     let text = docText("1", "Not/1", "future-thing/1", testProtocol)
     let p = readExecProtocols(textImage("idlines", text))
@@ -73,6 +84,16 @@ suite "the scan of a text image":
     let text = docText("1", lines) & docText("1", testProtocol)
     let p = readExecProtocols(textImage("long", text))
     check p.ids == @[testProtocol]
+
+  test "a document of exactly the size limit is one":
+    let ids = idsFilling(maxDocumentBytes)
+    let doc = docText("1", ids)
+    check doc.len == maxDocumentBytes
+    let p = readExecProtocolsFrom("x = `" & doc & "`;\n", "limit",
+      ReadOptions(acceptUnknownIds: true))
+    check p.sources == @[nsScan]
+    check p.documents[0].ids == ids
+    check p.diagnostics.len == 0
 
   test "many magics without an empty line are read in linear time":
     # Quadratic work here (each occurrence searching 64 KiB for its end)
