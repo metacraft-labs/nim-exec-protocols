@@ -22,6 +22,16 @@
 ## writes such a file; it shows that the reader walks note bytes a bounded
 ## number of times however many headers point at them.
 ##
+## The suites "constructed ELF images", "constructed Mach-O images" and
+## "constructed WebAssembly modules" build small images byte by byte in the
+## same way, each following its format's public layout, for what the
+## toolchains here do not write: notes padded to 8 bytes (the gABI's 64-bit
+## notes), extended section numbering, section headers in another order
+## than their sections, a 64-bit big-endian Mach-O file, a zero-fill section
+## or one of another segment named ``__xproto``, a WebAssembly size written
+## as a padded LEB128, and the inconsistent tables a reader must report
+## rather than read.
+##
 ## Negative controls: per mechanism (ELF sections, ELF segments, Mach-O thin
 ## and universal, PE, WebAssembly) an image whose record has another owner
 ## is not read as a note. A record's descriptor is the document's own bytes,
@@ -369,6 +379,380 @@ suite "malformed records and documents in real images":
       @["gtest/1", testProtocol]
     let opts = ReadOptions(acceptUnknownIds: true)
     check readExecProtocols(image, opts).ids == @["gtest/1", testProtocol]
+
+# ---------------------------------------------------------------------------
+# Constructed images: the edges of each format that the toolchains here do
+# not produce (see the header).
+
+proc word(v: uint64; n: int; big = false): string =
+  ## ``v`` as an ``n``-byte unsigned integer in the given byte order.
+  result = newString(n)
+  for i in 0 ..< n:
+    let shift = if big: 8 * (n - 1 - i) else: 8 * i
+    result[i] = char((v shr shift) and 0xFF)
+
+type ElfNotes = object
+  ## A note section (``SHT_NOTE``) or a ``PT_NOTE`` segment of a
+  ## constructed ELF image, ``size`` bytes at ``at`` in its region.
+  at, size, align: uint64
+
+proc constructedElf(region: string; sections: openArray[ElfNotes] = [];
+                    segments: openArray[ElfNotes] = [];
+                    extendedNumbering = false): string =
+  ## A 64-bit little-endian ELF image (x86_64): the ELF header, the program
+  ## headers (``segments``), the section headers (a null section, then
+  ## ``sections``) and ``region`` last. With ``extendedNumbering`` the
+  ## header's section count is 0 and the null section's ``sh_size`` holds
+  ## it, as the gABI specifies for files with many sections.
+  let phoff = if segments.len > 0: 64'u64 else: 0'u64
+  let shoff = if sections.len > 0: 64'u64 + 56'u64 * uint64(segments.len)
+              else: 0'u64
+  let shnum = if sections.len > 0: sections.len + 1 else: 0
+  let regionAt = 64'u64 + 56'u64 * uint64(segments.len) +
+    64'u64 * uint64(shnum)
+  result = "\x7fELF\x02\x01\x01" & repeat('\0', 9) & word(2, 2) &
+    word(62, 2) & word(1, 4) & word(0, 8) & word(phoff, 8) & word(shoff, 8) &
+    word(0, 4) & word(64, 2) & word(56, 2) & word(uint64(segments.len), 2) &
+    word(64, 2) & word(if extendedNumbering: 0'u64 else: uint64(shnum), 2) &
+    word(0, 2)                                         # Elf64_Ehdr
+  for s in segments:
+    result.add(word(4, 4) & word(4, 4) & word(regionAt + s.at, 8) &
+      word(0, 8) & word(0, 8) & word(s.size, 8) & word(s.size, 8) &
+      word(s.align, 8))                                # Elf64_Phdr, PT_NOTE
+  if sections.len > 0:
+    result.add(repeat('\0', 32) &
+      word(if extendedNumbering: uint64(shnum) else: 0'u64, 8) &
+      repeat('\0', 24))                                # the null section
+    for s in sections:
+      result.add(word(0, 4) & word(7, 4) & word(2, 8) & word(0, 8) &
+        word(regionAt + s.at, 8) & word(s.size, 8) & word(0, 4) & word(0, 4) &
+        word(s.align, 8) & word(0, 8))                 # Elf64_Shdr, SHT_NOTE
+  doAssert uint64(result.len) == regionAt
+  result.add(region)
+
+proc noteRecord(owner: string; namesz: int; kind: uint32; desc: string;
+                align = 4): string =
+  ## A note record built field by field, as it lies at the start of a
+  ## section whose notes are padded to ``align``: ``owner``'s bytes in a
+  ## name field of ``namesz`` bytes, then ``desc``, each padded to ``align``.
+  result = word(uint64(namesz), 4) & word(uint64(desc.len), 4) &
+    word(kind, 4) & owner
+  while result.len < 12 + namesz or result.len mod align != 0:
+    result.add('\0')
+  result.add(desc)
+  while result.len mod align != 0:
+    result.add('\0')
+
+type MachOSection = object
+  sectname, segname: string
+  flags: uint32
+  offset: int
+    ## -1: the section's data, placed after the load commands.
+
+proc constructedMachO(data: string; sections: openArray[MachOSection];
+                      big = false; wide = true; nsects = -1;
+                      cmdsize = -1): string =
+  ## A thin Mach-O image (<mach-o/loader.h>): a ``mach_header`` or
+  ## ``mach_header_64``, one segment command holding ``sections``, and
+  ## ``data``, which each section names unless it gives an ``offset``.
+  ## ``nsects`` and ``cmdsize`` override the segment command's fields.
+  proc name16(s: string): string = s & repeat('\0', 16 - s.len)
+  let header = if wide: 32 else: 28
+  let segHdr = if wide: 72 else: 56
+  let sectSize = if wide: 80 else: 68
+  let size = segHdr + sectSize * sections.len
+  let dataAt = header + size
+  let w = proc (v: int; n = 4): string = word(uint64(v), n, big)
+  result = w(if wide: 0xFEEDFACF else: 0xFEEDFACE) & w(0x0100000C) & w(0) &
+    w(2) & w(1) & w(size) & w(0) & (if wide: w(0) else: "")
+  result.add(w(if wide: 0x19 else: 0x1) &
+    w(if cmdsize >= 0: cmdsize else: size) & name16("__TEXT"))
+  let n = if wide: 8 else: 4
+  result.add(w(0, n) & w(dataAt + data.len, n) & w(0, n) &
+    w(dataAt + data.len, n) &
+    w(5) & w(5) & w(if nsects >= 0: nsects else: sections.len) & w(0))
+  for s in sections:
+    let offset = if s.offset >= 0: s.offset else: dataAt
+    result.add(name16(s.sectname) & name16(s.segname) & w(0, n) &
+      w(data.len, n) & w(offset) & w(2) & w(0) & w(0) & w(int(s.flags)) &
+      w(0) & w(0) & (if wide: w(0) else: ""))
+  doAssert result.len == dataAt
+  result.add(data)
+
+proc xproto(flags = 0'u32; segname = machoSegmentName): MachOSection =
+  MachOSection(sectname: machoSectionName, segname: segname, flags: flags,
+    offset: -1)
+
+proc constructedWasm(sections: openArray[(int, string)]): string =
+  ## A WebAssembly module (version 1) of the given sections, each an id and
+  ## its bytes after the size; the size is a one-byte LEB128 unless the
+  ## bytes are 128 or more long.
+  result = "\0asm" & word(1, 4)
+  for (id, bytes) in sections:
+    result.add(char(id))
+    var n = bytes.len
+    while true:
+      let b = n and 0x7F
+      n = n shr 7
+      if n == 0:
+        result.add(char(b))
+        break
+      result.add(char(b or 0x80))
+    result.add(bytes)
+
+proc wasmName(s: string): string = char(s.len) & s
+
+suite "constructed ELF images":
+
+  test "a record of the accepted owner with another type is not a note":
+    let doc = formatDocument([testProtocol])
+    let image = constructedElf(formatRecord(doc, noteKind = 2),
+      [ElfNotes(at: 0, size: uint64(formatRecord(doc).len), align: 4)])
+    check readExecProtocolsFrom(image, "type2.elf", withoutScan()).ids.len == 0
+    let p = readExecProtocolsFrom(image, "type2.elf")
+    check p.format == ifElf
+    check p.documents.len == 0
+    check p.diagnostics.len == 0
+
+  test "an owner that only starts with EXECPROTO is not the owner":
+    # namesz 10, as for EXECPROTO, but the tenth byte is not the NUL.
+    let rec = noteRecord("EXECPROTOX", 10, 1,
+      formatDocument([testProtocol]) & "\0")
+    check rec.len == formatRecord(formatDocument([testProtocol])).len
+    let image = constructedElf(rec, [ElfNotes(at: 0, size: uint64(rec.len),
+      align: 4)])
+    check readExecProtocolsFrom(image, "x.elf", withoutScan()).ids.len == 0
+    let p = readExecProtocolsFrom(image, "x.elf")
+    check p.documents.len == 0
+    check p.diagnostics.len == 0
+
+  test "a record with an empty descriptor is a malformed record":
+    let rec = noteRecord(noteOwner, 10, 1, "")
+    check rec.len == 24
+    let image = constructedElf(rec, [ElfNotes(at: 0, size: 24, align: 4)])
+    let p = readExecProtocolsFrom(image, "empty.elf")
+    check p.documents.len == 0
+    check p.kinds == @[dkMalformedRecord]
+    check "NUL" in p.diagnosticLines[0]
+
+  test "a section that runs past the end of the file is read as far as " &
+      "it lies in it":
+    let rec = formatRecord(formatDocument([testProtocol]))
+    let image = constructedElf(rec, [ElfNotes(at: 0,
+      size: uint64(rec.len) + 4096, align: 4)])
+    let p = readExecProtocolsFrom(image, "long.elf")
+    check p.ids == @[testProtocol]
+    check p.sources == @[nsElfSection]
+    check p.kinds == @[dkMalformedImage]
+    check "past the end of the file" in p.diagnosticLines[0]
+
+  test "a note of no name and no descriptor ends a section":
+    # Twelve bytes: namesz 0, descsz 0, type 1; a whole note.
+    let rec = formatRecord(formatDocument([testProtocol]))
+    let region = rec & noteRecord("", 0, 1, "")
+    check region.len == rec.len + 12
+    let image = constructedElf(region, [ElfNotes(at: 0,
+      size: uint64(region.len), align: 4)])
+    let p = readExecProtocolsFrom(image, "empty-note.elf")
+    check p.ids == @[testProtocol]
+    check p.diagnostics.len == 0
+
+  test "notes in a section or segment aligned to 8 are padded to 8":
+    # A note whose name (6 bytes) and descriptor (4 bytes) end at different
+    # places with 4- and 8-byte padding, then two records, the first of
+    # which ends 4 bytes short of a multiple of 8.
+    let foreign = noteRecord("LINUX", 6, 1, "abcd", align = 8)
+    check foreign.len == 32
+    let first = formatRecord(formatDocument([testProtocol]))
+    check first.len mod 8 == 4
+    let region = foreign & first & "\0\0\0\0" &
+      formatRecord(formatDocument([helpJsonProtocol]))
+    let notes = ElfNotes(at: 0, size: uint64(region.len), align: 8)
+    for (what, image, source) in [
+        ("section", constructedElf(region, sections = [notes]), nsElfSection),
+        ("segment", constructedElf(region, segments = [notes]), nsElfSegment)]:
+      checkpoint what
+      let p = readExecProtocolsFrom(image, "align8.elf")
+      check p.ids == @[helpJsonProtocol, testProtocol]
+      check p.sources == @[source, source]
+      check p.diagnostics.len == 0
+
+  test "notes in a section aligned otherwise are padded to 4":
+    let first = formatRecord(formatDocument([testProtocol]))
+    check first.len mod 8 == 4
+    let region = first & formatRecord(formatDocument([helpJsonProtocol]))
+    for align in [0'u64, 1, 2, 4, 16]:
+      checkpoint "alignment " & $align
+      let image = constructedElf(region, [ElfNotes(at: 0,
+        size: uint64(region.len), align: align)])
+      let p = readExecProtocolsFrom(image, "align.elf")
+      check p.ids == @[helpJsonProtocol, testProtocol]
+      check p.diagnostics.len == 0
+
+  test "extended section numbering: the count in section 0":
+    let rec = formatRecord(formatDocument([testProtocol]))
+    let image = constructedElf(rec, [ElfNotes(at: 0, size: uint64(rec.len),
+      align: 4)], extendedNumbering = true)
+    let p = readExecProtocolsFrom(image, "extended.elf")
+    check p.ids == @[testProtocol]
+    check p.sources == @[nsElfSection]
+    check p.diagnostics.len == 0
+
+  test "descriptors are skipped whatever the order of the section headers":
+    # Two notes of another owner, listed by section headers in the reverse
+    # of their order in the file, and a document carried as data after
+    # them: the scan finds that document only.
+    let a = formatRecord(formatDocument([testProtocol]), owner = "OTHERPROT")
+    let b = formatRecord(formatDocument([configSchemaProtocol]),
+      owner = "OTHERPROT")
+    let text = docText("1", helpJsonProtocol)
+    let region = a & b & text
+    let image = constructedElf(region, [
+      ElfNotes(at: uint64(a.len), size: uint64(b.len), align: 4),
+      ElfNotes(at: 0, size: uint64(a.len), align: 4)])
+    let p = readExecProtocolsFrom(image, "reversed.elf")
+    check p.ids == @[helpJsonProtocol]
+    check p.sources == @[nsScan]
+    check p.diagnostics.len == 0
+
+  test "a section count from section 0 that the file cannot hold":
+    # The count is a 64-bit field there; times the entry size it would wrap
+    # around to 64 bytes, which the file holds.
+    let rec = formatRecord(formatDocument([testProtocol]))
+    var image = constructedElf(rec, [ElfNotes(at: 0, size: uint64(rec.len),
+      align: 4)], extendedNumbering = true)
+    image[64 + 0x20 ..< 64 + 0x28] = word((1'u64 shl 58) + 1, 8)
+    let p = readExecProtocolsFrom(image, "count.elf")
+    check p.kinds == @[dkMalformedImage]
+    check "section header table" in p.diagnosticLines[0]
+
+  test "a program header table whose entries are shorter than a header":
+    let rec = formatRecord(formatDocument([testProtocol]))
+    var image = constructedElf(rec, segments = [ElfNotes(at: 0,
+      size: uint64(rec.len), align: 4)])
+    check readExecProtocolsFrom(image, "ph.elf").sources == @[nsElfSegment]
+    image[0x36 ..< 0x38] = word(8, 2)          # e_phentsize 8, not 56
+    let p = readExecProtocolsFrom(image, "ph.elf")
+    check p.kinds == @[dkMalformedImage]
+    check "program header table" in p.diagnosticLines[0]
+
+suite "constructed Mach-O images":
+
+  test "the four kinds of thin image: 32 and 64 bits, either byte order":
+    for big in [false, true]:
+      for wide in [false, true]:
+        checkpoint "big " & $big & ", wide " & $wide
+        let rec = formatRecord(formatDocument([testProtocol]), big)
+        let p = readExecProtocolsFrom(constructedMachO(rec, [xproto()], big,
+          wide), "thin.macho")
+        check p.format == ifMachO
+        check p.ids == @[testProtocol]
+        check p.sources == @[nsMachOSection]
+        check p.diagnostics.len == 0
+
+  test "only the section __xproto of the segment __TEXT is read":
+    let rec = formatRecord(formatDocument([testProtocol]))
+    let p = readExecProtocolsFrom(constructedMachO(rec,
+      [xproto(segname = "__DATA")]), "data.macho")
+    check p.format == ifMachO
+    # Not a section the reader reads: the scan finds the document.
+    check p.sources == @[nsScan]
+    check p.diagnostics.len == 0
+
+  test "a zero-fill section has no bytes in the file and is not read":
+    for flags in [0x1'u32, 0xC, 0x12]:
+      checkpoint "flags " & $flags
+      var s = xproto(flags)
+      s.offset = 0                  # what a zero-fill section holds
+      let p = readExecProtocolsFrom(constructedMachO(repeat('\xff', 64), [s]),
+        "zerofill.macho")
+      check p.format == ifMachO
+      check p.documents.len == 0
+      check p.diagnostics.len == 0
+
+  test "a segment command that lists more sections than it holds":
+    let rec = formatRecord(formatDocument([testProtocol]))
+    let p = readExecProtocolsFrom(constructedMachO(rec, [xproto()],
+      nsects = 2), "nsects.macho")
+    check p.kinds == @[dkMalformedImage]
+    check "more sections than it holds" in p.diagnosticLines[0]
+    # The section was not read; the scan finds the document.
+    check p.sources == @[nsScan]
+
+  test "a load command shorter than its own header":
+    let rec = formatRecord(formatDocument([testProtocol]))
+    let p = readExecProtocolsFrom(constructedMachO(rec, [xproto()],
+      cmdsize = 4), "cmdsize.macho")
+    check p.kinds == @[dkMalformedImage]
+    check "load command 0 has an impossible size 4" in p.diagnosticLines[0]
+
+  test "a universal file: each document names its slice and its place":
+    proc be(v: int): string = word(uint64(v), 4, big = true)
+    let a = constructedMachO(formatRecord(formatDocument([testProtocol])),
+      [xproto()])
+    let b = constructedMachO(formatRecord(formatDocument([helpJsonProtocol]),
+      bigEndian = true), [xproto()], big = true, wide = false)
+    let aAt = 4096
+    let bAt = 8192
+    var fat = be(0xCAFEBABE) & be(3) &
+      be(0x0100000C) & be(0) & be(aAt) & be(a.len) & be(12) &
+      be(0x12) & be(0) & be(bAt) & be(b.len) & be(12) &
+      be(7) & be(3) & be(bAt) & be(0) & be(12)         # an empty slice
+    fat.add(repeat('\0', aAt - fat.len) & a)
+    fat.add(repeat('\0', bAt - fat.len) & b)
+    let p = readExecProtocolsFrom(fat, "fat.macho")
+    check p.format == ifMachOUniversal
+    check p.slices.len == 2
+    check p.slices[0].ids == @[testProtocol]
+    check p.slices[1].ids == @[helpJsonProtocol]
+    check p.documents.len == 2
+    for k, d in p.documents:
+      checkpoint "document " & $k
+      check d.slice == k
+      check d.offset == int64([aAt, bAt][k] + [a.len, b.len][k] - formatRecord(
+        formatDocument([[testProtocol, helpJsonProtocol][k]])).len)
+    # The slice of no bytes holds no image: reported, not listed.
+    check p.kinds == @[dkMalformedImage]
+    check "slice 2" in p.diagnosticLines[0]
+
+suite "constructed WebAssembly modules":
+
+  test "a section size written as a padded five-byte LEB128":
+    let rec = formatRecord(formatDocument([testProtocol]))
+    let payload = wasmName(wasmCustomSectionName) & rec
+    let n = payload.len
+    check n < 128
+    let module = "\0asm" & word(1, 4) & "\0" & char(n or 0x80) &
+      "\x80\x80\x80\0" & payload
+    let p = readExecProtocolsFrom(module, "padded.wasm")
+    check p.format == ifWasm
+    check p.ids == @[testProtocol]
+    check p.sources == @[nsWasmSection]
+    check p.diagnostics.len == 0
+
+  test "only a custom section named exactly exec-protocols is read":
+    let rec = formatRecord(formatDocument([testProtocol]))
+    for (id, name) in [(0, wasmCustomSectionName & "-other"),
+                       (0, wasmCustomSectionName & "\0"),
+                       (1, wasmCustomSectionName)]:
+      checkpoint $id & " " & escape(name)
+      let p = readExecProtocolsFrom(
+        constructedWasm([(id, wasmName(name) & rec)]), "other.wasm")
+      check p.format == ifWasm
+      # Not a section the reader reads: the scan finds the document.
+      check p.sources == @[nsScan]
+      check p.diagnostics.len == 0
+    let p = readExecProtocolsFrom(constructedWasm([
+      (0, wasmName(wasmCustomSectionName) & rec)]), "exact.wasm")
+    check p.sources == @[nsWasmSection]
+
+  test "a module of another binary version is not read as WebAssembly":
+    let rec = formatRecord(formatDocument([testProtocol]))
+    var module = constructedWasm([(0, wasmName(wasmCustomSectionName) & rec)])
+    module[4] = '\x02'
+    let p = readExecProtocolsFrom(module, "v2.wasm")
+    check p.format == ifUnknown
+    check p.sources == @[nsScan]
 
 suite "a hostile image cannot make the reader read outside it":
 
