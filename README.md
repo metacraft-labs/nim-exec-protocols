@@ -35,7 +35,7 @@ import exec_protocols
 
 let found = readExecProtocols("path/to/program")
 if found.answers(testProtocol):
-  # run: path/to/program --exec-protocol=test/1 --out=<path> ...
+  # run: path/to/program --exec-protocol=test/2 --out=<path> ...
   discard
 for line in found.diagnosticLines:
   stderr.writeLine line   # malformed notes, named by file and offset
@@ -50,7 +50,7 @@ or put its `src/` directory on the Nim path.
 
 ```
 exec-protocols/1
-test/1
+test/2
 complete-request/1
 
 ```
@@ -71,11 +71,17 @@ caller uses the highest major it knows (`highestListedMajor`).
 
 | id                    | what the program does                                                       |
 | --------------------- | --------------------------------------------------------------------------- |
-| `test/1`              | lists its tests and runs some or all of them, writing the results to a file |
+| `test/2`              | lists its tests and runs some or all of them, writing the results to a file |
 | `complete-request/1`  | answers a shell's completion request for its command line                   |
 | `completion-script/1` | prints a shell's completion script                                          |
 | `help-json/1`         | prints its command line as a JSON document                                  |
 | `config-schema/1`     | prints the JSON Schema of its configuration file                            |
+
+`test/2` is the only test protocol. It is the earlier `test/1` with one
+more result status, `xfail`, for a test declared expected to fail that
+failed. This library does not know `test/1`, so a reader drops it like any
+other id it does not know: a note that lists only `test/1` reads as
+answering no test protocol.
 
 Each id has constants in `exec_protocols/ids` (`testProtocol`,
 `completeRequestProtocol`, ...). A caller can know ids of its own, such as
@@ -94,7 +100,7 @@ Every protocol is invoked in one form:
 builds it, `parseExecProtocolArgument` recognises it). Standard input is
 empty and the working directory is the caller's choice. The answer is on
 standard output, or in a file the caller names with an argument the protocol
-defines (`test/1` uses `--out=<path>`); an answer file is written once, when
+defines (`test/2` uses `--out=<path>`); an answer file is written once, when
 complete, by renaming a temporary file onto the path, so the path holds a
 whole document or nothing.
 
@@ -165,7 +171,7 @@ symbol)` returns the C text itself, for a tool that generates C.
 
 A program can have several libraries that answer protocols on its first
 argument: a command-line library answers `complete-request/1`, a test
-framework `test/1`, an entry-point library dispatches each protocol to the
+framework `test/2`, an entry-point library dispatches each protocol to the
 code that answers it. Such libraries write the note through
 `exec_protocols/registry`, so that the program carries one note, listing
 each id once, whatever the order in which the program imports them:

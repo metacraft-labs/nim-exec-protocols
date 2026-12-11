@@ -281,7 +281,7 @@ suite "when the scan runs, and what it skips":
     var pastEnd = formatRecord(formatDocument([completeRequestProtocol]))
     pastEnd[4 ..< 8] = "\0\x10\0\0"      # descsz 4096: past the section
     for (name, record, kind) in [
-        ("document", formatRecord(docText("1", "test/1\r")),
+        ("document", formatRecord(docText("1", "test/2\r")),
          dkMalformedDocument),
         ("major", formatRecord(docText("2", testProtocol)), dkUnknownMajor),
         ("past-end", pastEnd, dkMalformedRecord)]:
@@ -316,7 +316,7 @@ suite "malformed records and documents in real images":
     ## Records one after another: some good, some malformed, and last one
     ## whose descriptor runs past the section.
     let good = formatRecord(formatDocument([testProtocol]), big)
-    let crDoc = formatRecord(docText("1", "test/1\r"), big)   # a CR
+    let crDoc = formatRecord(docText("1", "test/2\r"), big)   # a CR
     var noNul = formatRecord(docText("1", "help-json/1"), big)
     # Overwrite the descriptor's NUL and padding: descsz still counts the
     # NUL, which is now a byte of the document.
@@ -360,6 +360,25 @@ suite "malformed records and documents in real images":
       # although the other owner's record holds a valid document.
       check not p.foundByScan
       check configSchemaProtocol notin p.ids
+
+  test "the earlier test protocol test/1 is not known and reads as none":
+    # test/2 replaced test/1; nothing answers or asks for test/1, so a note
+    # that lists it declares no test protocol, and dropping it is silent,
+    # as for every well-formed id the reader does not know.
+    check "test/1" notin knownProtocolIds
+    check testProtocol == "test/2"
+    let image = buildElf("elf-old-test-id", "x86_64-linux-gnu",
+      [noteUnit(["test/1", helpJsonProtocol])])
+    let p = readExecProtocols(image)
+    check p.ids == @[helpJsonProtocol]
+    check not p.answers(testProtocol)
+    check p.diagnosticLines.len == 0
+    let only = buildElf("elf-only-old-test-id", "x86_64-linux-gnu",
+      [noteUnit(["test/1"])])
+    let q = readExecProtocols(only)
+    check q.ids.len == 0
+    check not q.answers(testProtocol)
+    check q.diagnosticLines.len == 0
 
   test "an unknown id is kept when the caller knows it":
     let image = buildElf("elf-known-extra", "x86_64-linux-gnu",

@@ -150,7 +150,7 @@ suite "the compile stops":
   test "the owner would add an id to a note already written":
     let o = compileFails("fail_contrib_first")
     check "owner_lib writes this program's Executable Protocol " &
-      "Note, listing test/1, complete-request/1, but contrib_lib's answer " &
+      "Note, listing test/2, complete-request/1, but contrib_lib's answer " &
       "already wrote it at " in o
     check "fail_contrib_first.nim(6, 8), listing complete-request/1" in o
     check "import owner_lib (or a module that imports it) before " in o

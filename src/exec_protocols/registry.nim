@@ -4,7 +4,7 @@
 ##
 ## Several libraries in one program can answer protocols on the program's
 ## first argument: a command-line library answers ``complete-request/1``, a
-## test framework ``test/1``, an entry-point library dispatches every
+## test framework ``test/2``, an entry-point library dispatches every
 ## protocol to the code that answers it. The program still carries one
 ## note, listing each id once, and one piece of code refuses the ids the
 ## program does not answer. This module is where those libraries meet at
@@ -225,7 +225,7 @@ proc addProgramProtocol*(id: string; by: string; where: NimNode = nil)
   ## is already in the program.
   if not isProtocolId(id):
     fail(by & ": '" & id & "' is not a protocol id (<name>/<major>, such " &
-      "as test/1)", where)
+      "as test/2)", where)
   if noteWritten():
     let w = writtenBy()
     if id notin w.ids:

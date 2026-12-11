@@ -2,5 +2,5 @@
 
 import ./owner_lib
 
-finish(["test/1"])
-finish(["test/1"])
+finish(["test/2"])
+finish(["test/2"])

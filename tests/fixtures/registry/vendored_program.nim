@@ -7,4 +7,4 @@ import ./owner_lib
 import ./vendored_contrib
 
 vendoredAnswer("complete-request/1")
-finish(["test/1"])
+finish(["test/2"])

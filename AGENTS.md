@@ -1,7 +1,7 @@
 # nim-exec-protocols - Agent Instructions
 
 A Nim library that writes and reads the Executable Protocol Note: the list of
-machine protocols (`test/1`, `complete-request/1`, ...) a program answers,
+machine protocols (`test/2`, `complete-request/1`, ...) a program answers,
 carried in its own file and read without running it. `README.md` describes
 the note's format and the whole API; read it first. The library depends on
 nothing but the Nim compiler and its standard library.
