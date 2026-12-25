@@ -18,11 +18,12 @@ on:
 permissions:
   contents: read
 
-# Forks: every job carries a same-repository guard, so by default a pull request from a fork runs
-# no job here and does not reach our runners; the S3 log mirror, where present, runs only on push or
-# on a pull request from this repository. Push and workflow_dispatch runs pass the guard's first
-# clause (the pull_request object is empty on push). Actions are pinned by full commit sha;
-# setup-dev-env 021577a7 runs with no token (its setup-nix installs no Git credential).
+# Forks: every job carries a same-repository guard, so by default a pull request from a fork runs no
+# job here and does not reach our runners. No job names a secret: a public repository's jobs run on
+# GitHub-hosted runners, which are given every secret their job names, so the logs are kept only as
+# the workflow's own artifacts. Push and workflow_dispatch runs pass the guard's first clause (the
+# pull_request object is empty on push). Actions are pinned by full commit sha; setup-dev-env
+# 021577a7 runs with no token (its setup-nix installs no Git credential).
 
 # Cancel superseded PR runs only; every other event gets a group of its own.
 concurrency:
@@ -43,6 +44,16 @@ jobs:
     with:
       preferred: ubuntu-24.04
       fallback: '["self-hosted","linux","x64"]'
+
+  choose-linux-arm64:
+    # GitHub's hosted ARM runner for this public repository. Jobs sent to the
+    # self-hosted `[self-hosted, linux, arm64]` pool in December 2026 found no
+    # runner and waited until they were cancelled. Those labels stay the fallback.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    uses: metacraft-labs/devops-modules/.github/workflows/reusable-choose-runner.yml@146ea35853f859bcf78cc5da7fa53705a825da30
+    with:
+      preferred: ubuntu-24.04-arm
+      fallback: '["self-hosted","linux","arm64"]'
 
   lint:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
@@ -71,24 +82,12 @@ jobs:
           name: lint-logs
           path: lint.log
           retention-days: 1
-      - name: Mirror logs to S3 (non-blocking)
-        if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-        continue-on-error: true
-        uses: metacraft-labs/metacraft-github-actions/mirror-artifacts-s3@9456226e58b7db8538c96936136fe73a1a12974d
-        with:
-          path: lint.log
-          prefix: lint-logs/${{ github.run_id }}
-          endpoint: ${{ vars.MCL_S3_ARTIFACTS_ENDPOINT }}
-          bucket: ${{ vars.MCL_S3_ARTIFACTS_BUCKET }}
-          region: ${{ vars.MCL_S3_ARTIFACTS_REGION }}
-          access-key-id: ${{ secrets.MCL_S3_ARTIFACTS_ACCESS_KEY_ID }}
-          secret-access-key: ${{ secrets.MCL_S3_ARTIFACTS_SECRET_ACCESS_KEY }}
 
   test:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
-    needs: [choose-linux, choose-macos]
+    needs: [choose-linux, choose-macos, choose-linux-arm64]
     name: Test
-    runs-on: ${{ matrix.slug == 'macos-arm64' && fromJSON(needs.choose-macos.outputs.runs_on) || matrix.slug == 'linux-x64' && fromJSON(needs.choose-linux.outputs.runs_on) || matrix.runs-on }}
+    runs-on: ${{ matrix.slug == 'macos-arm64' && fromJSON(needs.choose-macos.outputs.runs_on) || matrix.slug == 'linux-x64' && fromJSON(needs.choose-linux.outputs.runs_on) || matrix.slug == 'linux-arm64' && fromJSON(needs.choose-linux-arm64.outputs.runs_on) || matrix.runs-on }}
     strategy:
       fail-fast: false
       matrix:
@@ -123,24 +122,12 @@ jobs:
           name: test-logs-${{ matrix.slug }}
           path: test.log
           retention-days: 1
-      - name: Mirror logs to S3 (non-blocking)
-        if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-        continue-on-error: true
-        uses: metacraft-labs/metacraft-github-actions/mirror-artifacts-s3@9456226e58b7db8538c96936136fe73a1a12974d
-        with:
-          path: test.log
-          prefix: test-logs-${{ matrix.slug }}/${{ github.run_id }}
-          endpoint: ${{ vars.MCL_S3_ARTIFACTS_ENDPOINT }}
-          bucket: ${{ vars.MCL_S3_ARTIFACTS_BUCKET }}
-          region: ${{ vars.MCL_S3_ARTIFACTS_REGION }}
-          access-key-id: ${{ secrets.MCL_S3_ARTIFACTS_ACCESS_KEY_ID }}
-          secret-access-key: ${{ secrets.MCL_S3_ARTIFACTS_SECRET_ACCESS_KEY }}
 
   nix-build:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
-    needs: [choose-linux, choose-macos]
+    needs: [choose-linux, choose-macos, choose-linux-arm64]
     name: Nix build
-    runs-on: ${{ matrix.slug == 'macos-arm64' && fromJSON(needs.choose-macos.outputs.runs_on) || matrix.slug == 'linux-x64' && fromJSON(needs.choose-linux.outputs.runs_on) || matrix.runs-on }}
+    runs-on: ${{ matrix.slug == 'macos-arm64' && fromJSON(needs.choose-macos.outputs.runs_on) || matrix.slug == 'linux-x64' && fromJSON(needs.choose-linux.outputs.runs_on) || matrix.slug == 'linux-arm64' && fromJSON(needs.choose-linux-arm64.outputs.runs_on) || matrix.runs-on }}
     strategy:
       fail-fast: false
       matrix:
@@ -175,15 +162,3 @@ jobs:
           name: nix-build-logs-${{ matrix.slug }}
           path: nix-build.log
           retention-days: 1
-      - name: Mirror logs to S3 (non-blocking)
-        if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-        continue-on-error: true
-        uses: metacraft-labs/metacraft-github-actions/mirror-artifacts-s3@9456226e58b7db8538c96936136fe73a1a12974d
-        with:
-          path: nix-build.log
-          prefix: nix-build-logs-${{ matrix.slug }}/${{ github.run_id }}
-          endpoint: ${{ vars.MCL_S3_ARTIFACTS_ENDPOINT }}
-          bucket: ${{ vars.MCL_S3_ARTIFACTS_BUCKET }}
-          region: ${{ vars.MCL_S3_ARTIFACTS_REGION }}
-          access-key-id: ${{ secrets.MCL_S3_ARTIFACTS_ACCESS_KEY_ID }}
-          secret-access-key: ${{ secrets.MCL_S3_ARTIFACTS_SECRET_ACCESS_KEY }}
