@@ -4,7 +4,7 @@
 ## A protocol id names one machine protocol a program answers beside its
 ## ordinary command line, and the major version of that protocol:
 ## ``<name>/<major>``. The name matches ``[a-z][a-z0-9-]*``; the major is a
-## decimal integer, at least 1, with no leading zeros (``test/1``,
+## decimal integer, at least 1, with no leading zeros (``test/2``,
 ## ``complete-request/1``). Each protocol evolves on its own: a program that
 ## answers two majors of one protocol lists both ids, and a caller uses the
 ## highest major it knows (``highestListedMajor``).
@@ -27,9 +27,12 @@
 
 const
   # --- The protocols this library knows. -----------------------------------
-  testProtocol* = "test/1"
+  testProtocol* = "test/2"
     ## Lists a program's tests and runs some or all of them, writing the
-    ## results to a file the caller names with ``--out=<path>``.
+    ## results to a file the caller names with ``--out=<path>``. It is the
+    ## only test protocol; the earlier ``test/1`` (which lacked the result
+    ## status ``xfail``) is not in ``knownProtocolIds``, so a reader drops
+    ## it like any id it does not know.
   completeRequestProtocol* = "complete-request/1"
     ## Answers a shell's completion request for the program's command line.
   completionScriptProtocol* = "completion-script/1"
@@ -96,15 +99,15 @@ func isProtocolId*(s: openArray[char]): bool =
     isMajor(s.toOpenArray(slash + 1, s.len - 1))
 
 func protocolName*(id: string): string =
-  ## The name part of a well-formed id (``"test"`` for ``"test/1"``); ""
+  ## The name part of a well-formed id (``"test"`` for ``"test/2"``); ""
   ## when ``id`` is not well formed.
   if not isProtocolId(id):
     return ""
   id[0 ..< slashAt(id)]
 
 func protocolMajor*(id: string): string =
-  ## The major part of a well-formed id, as text (``"1"`` for
-  ## ``"test/1"``); "" when ``id`` is not well formed.
+  ## The major part of a well-formed id, as text (``"2"`` for
+  ## ``"test/2"``); "" when ``id`` is not well formed.
   if not isProtocolId(id):
     return ""
   id[slashAt(id) + 1 .. ^1]

@@ -35,7 +35,7 @@ import exec_protocols
 
 let found = readExecProtocols("path/to/program")
 if found.answers(testProtocol):
-  # run: path/to/program --exec-protocol=test/1 --out=<path> ...
+  # run: path/to/program --exec-protocol=test/2 --out=<path> ...
   discard
 for line in found.diagnosticLines:
   stderr.writeLine line   # malformed notes, named by file and offset
@@ -50,7 +50,7 @@ or put its `src/` directory on the Nim path.
 
 ```
 exec-protocols/1
-test/1
+test/2
 complete-request/1
 
 ```
@@ -71,11 +71,17 @@ caller uses the highest major it knows (`highestListedMajor`).
 
 | id                    | what the program does                                                       |
 | --------------------- | --------------------------------------------------------------------------- |
-| `test/1`              | lists its tests and runs some or all of them, writing the results to a file |
+| `test/2`              | lists its tests and runs some or all of them, writing the results to a file |
 | `complete-request/1`  | answers a shell's completion request for its command line                   |
 | `completion-script/1` | prints a shell's completion script                                          |
 | `help-json/1`         | prints its command line as a JSON document                                  |
 | `config-schema/1`     | prints the JSON Schema of its configuration file                            |
+
+`test/2` is the only test protocol. It is the earlier `test/1` with one
+more result status, `xfail`, for a test declared expected to fail that
+failed. This library does not know `test/1`, so a reader drops it like any
+other id it does not know: a note that lists only `test/1` reads as
+answering no test protocol.
 
 Each id has constants in `exec_protocols/ids` (`testProtocol`,
 `completeRequestProtocol`, ...). A caller can know ids of its own, such as
@@ -94,7 +100,7 @@ Every protocol is invoked in one form:
 builds it, `parseExecProtocolArgument` recognises it). Standard input is
 empty and the working directory is the caller's choice. The answer is on
 standard output, or in a file the caller names with an argument the protocol
-defines (`test/1` uses `--out=<path>`); an answer file is written once, when
+defines (`test/2` uses `--out=<path>`); an answer file is written once, when
 complete, by renaming a temporary file onto the path, so the path holds a
 whole document or nothing.
 
@@ -155,20 +161,23 @@ id stops the compile) and emits code that places one record:
 
 Several calls in one program, in one module or many, are legal; a reader
 takes the union of their ids. A macro that computes its ids calls
-`execProtocolNote(ids)` and returns its result. `noteCSource(document,
+`execProtocolNote(ids)` and returns its result, at a module's top level or
+in a routine's body: the record is placed at the C file's scope either way.
+In a routine it is part of the program only when the routine's code is
+generated, so a routine the program never calls carries no record. `noteCSource(document,
 symbol)` returns the C text itself, for a tool that generates C.
 
 ### One note per program
 
 A program can have several libraries that answer protocols on its first
 argument: a command-line library answers `complete-request/1`, a test
-framework `test/1`, an entry-point library dispatches each protocol to the
+framework `test/2`, an entry-point library dispatches each protocol to the
 code that answers it. Such libraries write the note through
 `exec_protocols/registry`, so that the program carries one note, listing
 each id once, whatever the order in which the program imports them:
 
-- `addProgramProtocol(id, by)` adds an id the program's own start-up code
-  answers; `programProtocols()` lists them, in the order added, each once.
+- `addProgramProtocol(id, by)` adds an id the program answers;
+  `programProtocols()` lists them, in the order added, each once.
 - An **owner**, a library that controls a later point of the program where
   every id is known (an entry-point library's `main:` block), calls
   `claimNoteOwner(owner, module)` at the top level of its module, so the
@@ -179,21 +188,59 @@ each id once, whatever the order in which the program imports them:
   with exit code 64, an `--exec-protocol=<id>` whose id the note does not
   list.
 
+Each library also declares the entry points it puts in the program, and
+whether each can be combined with other entry points in one executable:
+`addProgramEntry(name, by, combinable)`, where `name` is the entry (`main`
+for the program's own command line, `tests`, `complete`, ...) and `by`
+names the declaring library and statement for messages. An entry-point
+library's entries and a command-line library's `main` can be combined:
+they answer from the program's main code, where the owner dispatches. An
+entry that cannot be combined, such as a test framework that owns a
+test-only program's arguments and answers from its own start-up code, or a
+fuzzing target that replaces the program's `main`, must be the program's
+only entry point:
+
+- two combinable declarations of one name are one entry, whichever
+  libraries made them, and the same declaration again (the same name, `by`
+  and combinability) changes nothing, so a library passes the same `by` at
+  every declaration and gives each statement's place in the optional
+  `where` node;
+- any other declaration stops the compile when it, or an entry already
+  declared, cannot be combined: another name, the same name declared by
+  another library, or the same name declared once combinable and once not.
+
+The check runs at every declaration, so the compile stops at the second of
+the two whichever comes first, with a message that names both entries, both
+libraries and both places, and the entry that needs an executable of its
+own. No library checks for another by name. `programEntries()` lists the
+declarations. A library declares its entries before it adds its ids or
+writes the note, so that a program combining entries that cannot be
+combined stops at this check, with this message. Whether an entry can be
+combined is not written into the note, which lists protocol ids only. So a program has one answerer: the
+libraries whose entries can be combined answer from its main code, and a
+library that answers from its start-up code is alone in its program.
+
 The compiler reads a program's statements in order and runs nothing at the
 end of a compile, so a library cannot wait for libraries imported after it.
 When a library writes the note before the owner is imported, the note is
 fixed: an owner that then writes the same ids writes nothing more (the note
-in place is the program's note), and an owner or `addProgramProtocol` that
-would add another id stops the compile with a message naming where the note
-was written and the fix, to import the owner's module before it. A second
-note is never written. Two owners, a note written twice by one writer, and
-a library that writes a note the owner claimed also stop the compile.
+in place is the program's note, and the owner answers), and an owner or
+`addProgramProtocol` that would add another id stops the compile with a
+message naming where the note was written and the fix, to import the
+owner's module before it. A second note is never written. Two owners, a
+note written twice by one writer, and a library that writes a note the
+owner claimed also stop the compile.
 
 The registry's state is kept in the compiler's `std/macrocache` under fixed
 keys, so two copies of these modules in one program (a standard library
-that vendors this package, and the package itself) share it. The readers
-(`programProtocols`, `programNoteOwner`, `noteWritten`) are templates and the rest
-compile-time procedures, called from a macro or a `static:` block.
+that vendors this package, and the package itself) share it. Each key ends
+in a version that changes only with the meaning of what it holds, so two
+copies of different revisions share every key both know. A copy from before
+`addProgramEntry` shares the protocols and the note with a newer one but
+declares no entry, so the combining check covers the libraries that declare
+through a copy that has it. The readers (`programProtocols`,
+`programNoteOwner`, `noteWritten`, `programEntries`) are templates and the
+rest compile-time procedures, called from a macro or a `static:` block.
 
 ## Reading the note
 
@@ -205,10 +252,13 @@ compile-time procedures, called from a macro or a `static:` block.
    are no section headers; in Mach-O (thin, or universal per slice)
    `__TEXT,__xproto`; in PE `.xproto`; in WebAssembly every custom section
    `exec-protocols`. Zero bytes after the last record are padding.
-2. **Scan.** Only when step 1 found no record, scans the bytes for
-   `exec-protocols/` and reads from there to the first empty line. An
-   occurrence that does not give a valid document is skipped. This reads
-   text images and programs whose toolchain cannot place a section.
+2. **Scan.** Only when step 1 found no record of an accepted owner and
+   type, valid or malformed, scans the bytes for `exec-protocols/` and
+   reads from there to the first empty line. It skips the descriptor bytes
+   of every well-formed note record step 1 walked, whatever its owner, so a
+   note under another owner is not found by the scan either. An occurrence
+   that does not give a valid document is skipped. This reads text images
+   and programs whose toolchain cannot place a section.
 3. **Merge.** The result's `ids` are the union of every valid document's
    known ids, sorted, each once. The order of the notes means nothing.
 
@@ -253,7 +303,7 @@ type for this record, add `AcceptedOwner(name: fdoOwner, noteType: <type>)` to
 | `exec_protocols/payload`  | `formatDocument`, `parseDocument`, `documentEnd`, `maxDocumentBytes`                                                                                                      |
 | `exec_protocols/record`   | the owner, type and section names, `formatRecord`                                                                                                                         |
 | `exec_protocols/writer`   | `embedExecProtocols`, `execProtocolNote`, `noteCSource`, `noteJsSource`                                                                                                   |
-| `exec_protocols/registry` | `addProgramProtocol`, `programProtocols`, `claimNoteOwner`, `programNoteOwner`, `noteWritten`, `programNote`                                                              |
+| `exec_protocols/registry` | `addProgramProtocol`, `programProtocols`, `claimNoteOwner`, `programNoteOwner`, `noteWritten`, `programNote`, `addProgramEntry`, `programEntries`, `ProgramEntry`         |
 | `exec_protocols/reader`   | `readExecProtocols`, `readExecProtocolsFrom`, `ReadOptions`, `ExecProtocols`, `answers`, `foundByScan`, `diagnosticLines`                                                 |
 
 ## Contributing

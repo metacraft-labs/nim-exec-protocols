@@ -2,4 +2,4 @@
 
 import exec_protocols/writer
 
-embedExecProtocols(["test/1", "Test/1"])
+embedExecProtocols(["test/2", "Test/1"])

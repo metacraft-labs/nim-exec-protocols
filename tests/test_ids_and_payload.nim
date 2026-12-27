@@ -12,7 +12,7 @@ import ./harness
 suite "protocol ids":
 
   test "well-formed ids":
-    for id in ["test/1", "complete-request/1", "a/1", "x9-/10",
+    for id in ["test/2", "complete-request/1", "a/1", "x9-/10",
                "gtest/123456789012345678901234567890"]:
       checkpoint id
       check isProtocolId(id)
@@ -43,46 +43,46 @@ suite "protocol ids":
     check completeRequestProtocol in knownProtocolIds
 
   test "a caller picks the highest major both sides know":
-    let listed = @["test/1", "test/3", "other/2"]
-    check highestListedMajor(listed, "test", [1, 2]) == 1
-    check highestListedMajor(listed, "test", [1, 3]) == 3
-    check highestListedMajor(listed, "test", [2]) == 0
+    let listed = @["sample/1", "sample/3", "other/2"]
+    check highestListedMajor(listed, "sample", [1, 2]) == 1
+    check highestListedMajor(listed, "sample", [1, 3]) == 3
+    check highestListedMajor(listed, "sample", [2]) == 0
     check highestListedMajor(listed, "missing", [1, 2, 3]) == 0
 
   test "the invocation argument":
-    check execProtocolArgument("test/1") == "--exec-protocol=test/1"
+    check execProtocolArgument("test/2") == "--exec-protocol=test/2"
     expect ValueError:
       discard execProtocolArgument("test/01")
     var id = "untouched"
-    check parseExecProtocolArgument("--exec-protocol=test/1", id)
-    check id == "test/1"
+    check parseExecProtocolArgument("--exec-protocol=test/2", id)
+    check id == "test/2"
     check parseExecProtocolArgument("--exec-protocol=", id)
     check id == ""
     id = "untouched"
     check not parseExecProtocolArgument("--exec-protocol", id)
-    check not parseExecProtocolArgument("--exec-protocols=test/1", id)
-    check not parseExecProtocolArgument("test/1", id)
+    check not parseExecProtocolArgument("--exec-protocols=test/2", id)
+    check not parseExecProtocolArgument("test/2", id)
     check id == "untouched"
     check exitUsage == 64 and exitSoftware == 70 and exitAnswered == 0
 
 suite "formatting a document":
 
   test "the header, one id per line, the empty line":
-    check formatDocument(["test/1", "help-json/1"]) ==
-      docText("1", "test/1", "help-json/1")
+    check formatDocument(["test/2", "help-json/1"]) ==
+      docText("1", "test/2", "help-json/1")
 
   test "no ids: the header and the empty line":
     check formatDocument([]) == docText("1")
 
   test "a repeated id is written once":
-    check formatDocument(["test/1", "help-json/1", "test/1"]) ==
-      docText("1", "test/1", "help-json/1")
+    check formatDocument(["test/2", "help-json/1", "test/2"]) ==
+      docText("1", "test/2", "help-json/1")
 
   test "a malformed id is refused":
     expect ValueError:
-      discard formatDocument(["test/1", "Test/1"])
+      discard formatDocument(["test/2", "Test/1"])
     expect ValueError:
-      discard formatDocument(["test/1\nhelp-json/1"])
+      discard formatDocument(["test/2\nhelp-json/1"])
 
   test "a document over the size limit is refused":
     var ids: seq[string] = @[]
@@ -94,7 +94,7 @@ suite "formatting a document":
       discard formatDocument(ids)
 
   test "every formatted document parses back":
-    for ids in [@[], @["test/1"], @["complete-request/1", "config-schema/1",
+    for ids in [@[], @["test/2"], @["complete-request/1", "config-schema/1",
                 "completion-script/1"]]:
       let parsed = parseDocument(formatDocument(ids))
       check parsed.status == dsValid
@@ -108,14 +108,14 @@ suite "parsing a document":
       result.add(x.kind)
 
   test "a valid document":
-    let p = parseDocument(docText("1", "test/1", "complete-request/1"))
+    let p = parseDocument(docText("1", "test/2", "complete-request/1"))
     check p.status == dsValid
     check p.major == "1"
-    check p.ids == @["test/1", "complete-request/1"]
+    check p.ids == @["test/2", "complete-request/1"]
 
   test "a repeated id counts once":
-    let p = parseDocument(docText("1", "test/1", "test/1"))
-    check p.ids == @["test/1"]
+    let p = parseDocument(docText("1", "test/2", "test/2"))
+    check p.ids == @["test/2"]
 
   test "an unknown id is kept by the parser (the reader filters it)":
     let p = parseDocument(docText("1", "test/9", "future-thing/1"))
@@ -124,15 +124,15 @@ suite "parsing a document":
     check p.problems.len == 0
 
   test "a malformed id line is ignored and reported, the rest used":
-    let p = parseDocument(docText("1", "test/1", "Bad Line", "test/01",
+    let p = parseDocument(docText("1", "test/2", "Bad Line", "test/01",
       "help-json/1"))
     check p.status == dsValid
-    check p.ids == @["test/1", "help-json/1"]
+    check p.ids == @["test/2", "help-json/1"]
     check kindsOf(p) == @[dpBadIdLine, dpBadIdLine]
     check "Bad Line" in $p.problems[0]
 
   test "an unknown major is ignored and reported":
-    let p = parseDocument(docText("2", "test/1"))
+    let p = parseDocument(docText("2", "test/2"))
     check p.status == dsUnknownMajor
     check p.major == "2"
     check p.ids.len == 0
@@ -141,50 +141,50 @@ suite "parsing a document":
   test "a bad header":
     for header in ["0", "01", "", "x", "1 "]:
       checkpoint header
-      let p = parseDocument(docText(header, "test/1"))
+      let p = parseDocument(docText(header, "test/2"))
       check p.status == dsMalformed
       check kindsOf(p) == @[dpBadHeader]
-    let other = parseDocument("not-the-magic/1\ntest/1\n\n")
+    let other = parseDocument("not-the-magic/1\ntest/2\n\n")
     check kindsOf(other) == @[dpBadHeader]
     check kindsOf(parseDocument("\n\n")) == @[dpBadHeader]
 
   test "no empty line at the end":
-    let full = docText("1", "test/1")
+    let full = docText("1", "test/2")
     let p = parseDocument(full[0 ..< ^1])
     check p.status == dsMalformed
     check kindsOf(p) == @[dpNoEmptyLine]
     check kindsOf(parseDocument("")) == @[dpNoEmptyLine]
 
   test "text after the empty line":
-    let p = parseDocument(docText("1", "test/1") & "help-json/1\n")
+    let p = parseDocument(docText("1", "test/2") & "help-json/1\n")
     check kindsOf(p) == @[dpTextAfterEmptyLine]
 
   test "a control byte other than LF":
     for bad in ["\r", "\0", "\t", "\x7f", "\x01"]:
-      let p = parseDocument(docText("1", "test/1" & bad))
+      let p = parseDocument(docText("1", "test/2" & bad))
       checkpoint escape(bad)
       check p.status == dsMalformed
       check kindsOf(p) == @[dpControlByte]
     # A CR before an LF (a CRLF document) is malformed, not tolerated. The
     # bytes are checked before the lines, so the CR is what is reported,
     # though such a document has no empty line either.
-    let crlf = docText("1", "test/1").replace("\n", "\r\n")
+    let crlf = docText("1", "test/2").replace("\n", "\r\n")
     check kindsOf(parseDocument(crlf)) == @[dpControlByte]
-    let crlfEnded = magicText() & "1\r\ntest/1\r\n\n"
+    let crlfEnded = magicText() & "1\r\ntest/2\r\n\n"
     check kindsOf(parseDocument(crlfEnded)) == @[dpControlByte]
 
   test "invalid UTF-8":
     for bad in ["\xff", "\xc0\xaf", "\xe0\x80\xaf", "\xed\xa0\x80",
                 "\xf4\x90\x80\x80", "\xc3", "\xe2\x82", "\x80"]:
       checkpoint escape(bad)
-      let p = parseDocument(docText("1", "test/1", "x" & bad))
+      let p = parseDocument(docText("1", "test/2", "x" & bad))
       check p.status == dsMalformed
       check kindsOf(p) == @[dpNotUtf8]
 
   test "valid UTF-8 on an id line is only a bad id line":
-    let p = parseDocument(docText("1", "tést/1", "test/1"))
+    let p = parseDocument(docText("1", "tést/1", "test/2"))
     check p.status == dsValid
-    check p.ids == @["test/1"]
+    check p.ids == @["test/2"]
     check kindsOf(p) == @[dpBadIdLine]
 
   test "the size limit":
@@ -207,9 +207,9 @@ suite "parsing a document":
     check kindsOf(parseDocument(over)) == @[dpTooLong]
 
   test "documentEnd finds the first empty line within the limit":
-    let d = "junk" & docText("1", "test/1") & "more"
+    let d = "junk" & docText("1", "test/2") & "more"
     let start = d.find(magicText())
-    check documentEnd(d, start) == start + docText("1", "test/1").len
+    check documentEnd(d, start) == start + docText("1", "test/2").len
     check documentEnd("abc", 0) == -1
     check documentEnd("", 0) == -1
     let far = magicText() & "1\n" & repeat('a', maxDocumentBytes) & "\n\n"
@@ -218,7 +218,7 @@ suite "parsing a document":
 suite "the record":
 
   test "the layout, little-endian":
-    let doc = docText("1", "test/1")
+    let doc = docText("1", "test/2")
     let r = formatRecord(doc)
     check r.len mod 4 == 0
     check r[0 ..< 4] == "\x0a\0\0\0"                    # namesz 10
@@ -232,7 +232,7 @@ suite "the record":
       check c == '\0'
 
   test "the layout, big-endian":
-    let doc = docText("1", "test/1", "help-json/1")
+    let doc = docText("1", "test/2", "help-json/1")
     let r = formatRecord(doc, bigEndian = true)
     check r[0 ..< 4] == "\0\0\0\x0a"
     check r[4 ..< 8] == "\0\0\0" & char(doc.len + 1)

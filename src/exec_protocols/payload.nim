@@ -4,7 +4,7 @@
 ## The document lists the protocols a program answers, one id per line::
 ##
 ##   exec-protocols/1
-##   test/1
+##   test/2
 ##   complete-request/1
 ##   <an empty line>
 ##

@@ -1,7 +1,7 @@
 # nim-exec-protocols - Agent Instructions
 
 A Nim library that writes and reads the Executable Protocol Note: the list of
-machine protocols (`test/1`, `complete-request/1`, ...) a program answers,
+machine protocols (`test/2`, `complete-request/1`, ...) a program answers,
 carried in its own file and read without running it. `README.md` describes
 the note's format and the whole API; read it first. The library depends on
 nothing but the Nim compiler and its standard library.
@@ -36,8 +36,10 @@ nothing but the Nim compiler and its standard library.
   and the emitted code (`noteCSource`, `noteJsSource`).
 - `src/exec_protocols/registry.nim`: the program's one note, shared by the
   libraries that answer protocols on its first argument
-  (`addProgramProtocol`, `claimNoteOwner`, `programNote`); its state is in
-  `std/macrocache`, so vendored copies share it.
+  (`addProgramProtocol`, `claimNoteOwner`, `programNote`), and the
+  program's entry points with whether each can be combined
+  (`addProgramEntry`); its state is in `std/macrocache`, so vendored copies
+  share it.
 - `src/exec_protocols/reader.nim`: `readExecProtocols` (ELF, Mach-O, PE,
   WebAssembly, the scan, validation, the merge).
 - `tests/harness.nim`: tool discovery, compiling Nim programs, building
@@ -47,7 +49,9 @@ nothing but the Nim compiler and its standard library.
 - `tests/test_reader_foreign_images.nim`: images of every format for other
   machines; notes merged; segments without section headers; universal
   slices; another owner not read (per mechanism); the `FDO` owner;
-  malformed records and documents; truncated and corrupted images.
+  malformed records and documents; the scan skipping other owners'
+  descriptors and kept off by a malformed record of the accepted owner;
+  truncated and corrupted images.
 - `tests/test_reader_scan.nim`: text images and the scan; unrecognised
   files.
 - `tests/test_writer_nim_programs.nim` (fixtures in `tests/fixtures/`): Nim
@@ -57,10 +61,16 @@ nothing but the Nim compiler and its standard library.
   a malformed id stops the compile; a reader's own binary is not a note.
 - `tests/test_registry.nim` (fixtures in `tests/fixtures/registry/`): one
   note in either import order, the owner adopting a note written before it,
-  two copies of the registry sharing it, and the refusals (an id added to a
+  two copies of the registry sharing it, the note written from a
+  procedure's body (and none from a procedure never called), and the
+  refusals (an id added to a
   written note, two owners, a note written twice, a writer that is not the
-  owner, a malformed id); negative control: copies with other cache keys
-  write two notes.
+  owner, a malformed id); entry points that can be combined, one that
+  cannot alone and declared again (twice, and from templates and
+  generics), and every combination with one that cannot, in both orders,
+  across modules and across two copies of the registry, each message
+  checked; negative controls: copies with other cache keys write two notes
+  and do not share the entry points.
 - `tests/test_suite_lists_agree.nim` keeps the three lists of test modules
   equal: the Justfile's `tests`, the nimble `test` task and `repro.nim`'s
   `execProtocolsTests`. A new test module goes into all three lists.

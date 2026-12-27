@@ -2,5 +2,5 @@
 
 import ./contrib_lib
 
-answer("test/1")
+answer("test/2")
 answer("help-json/1")

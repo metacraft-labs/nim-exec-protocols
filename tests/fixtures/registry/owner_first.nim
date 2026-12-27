@@ -5,4 +5,4 @@ import ./owner_lib
 import ./contrib_lib
 
 answer("complete-request/1")
-finish(["test/1"])
+finish(["test/2"])

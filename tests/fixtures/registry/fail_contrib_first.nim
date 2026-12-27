@@ -7,4 +7,4 @@ answer("complete-request/1")
 
 import ./owner_lib
 
-finish(["test/1"])
+finish(["test/2"])
