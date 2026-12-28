@@ -47,9 +47,10 @@ proc runTool*(exe: string; args: openArray[string];
   result.code = if result.timedOut: -1 else: code
   p.close()
 
-proc mustRun*(exe: string; args: openArray[string]): string =
+proc mustRun*(exe: string; args: openArray[string];
+              timeoutMs = 600_000): string =
   ## Runs a tool that must succeed; raises with its output when it does not.
-  let r = runTool(exe, args)
+  let r = runTool(exe, args, timeoutMs)
   if r.code != 0:
     raise newException(OSError, "`" & exe & " " & args.join(" ") &
       "` failed (exit " & $r.code & "):\n" & r.output)

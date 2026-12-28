@@ -46,7 +46,7 @@ alias fmt := format
 src-paths := "--path:src"
 nim-flags := "--skipParentCfg --skipUserCfg --hints:off"
 nimcache := ".nimcache"
-tests := "test_ids_and_payload test_reader_foreign_images test_reader_scan test_writer_nim_programs test_registry test_suite_lists_agree"
+tests := "test_ids_and_payload test_reader_foreign_images test_reader_scan test_writer_nim_programs test_registry test_harness test_suite_lists_agree"
 
 # Compile every test module without running it.
 build:

@@ -71,6 +71,11 @@ nothing but the Nim compiler and its standard library.
   across modules and across two copies of the registry, each message
   checked; negative controls: copies with other cache keys write two notes
   and do not share the entry points.
+- `tests/test_harness.nim` (fixture `tests/fixtures/run_tool_child.nim`):
+  `runTool` reads a tool's output while it runs, honours a deadline of a
+  second or two, kills only the pid it started, keeps the output written
+  so far, and does not wait past the limit when a grandchild holds the
+  pipe; `mustRun` names a timeout as the reason.
 - `tests/test_suite_lists_agree.nim` keeps the three lists of test modules
   equal: the Justfile's `tests`, the nimble `test` task and `repro.nim`'s
   `execProtocolsTests`. A new test module goes into all three lists.
