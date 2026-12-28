@@ -16,3 +16,4 @@ tests/test_reader_foreign_images
 tests/test_reader_scan
 tests/test_writer_nim_programs
 tests/test_suite_lists_agree
+tests/test_harness
