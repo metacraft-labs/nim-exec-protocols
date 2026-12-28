@@ -13,8 +13,15 @@
 ## would declare it to any reader's scan (the reader test reads its own
 ## binary to show that it does not).
 
-import std/[os, osproc, streams, strutils]
+import std/[monotimes, os, osproc, streams, strutils, times]
 import exec_protocols
+
+when defined(windows):
+  import std/winlean
+elif defined(posix):
+  import std/posix
+else:
+  import std/posix
 
 const
   testsDir* = currentSourcePath().parentDir()
@@ -29,28 +36,134 @@ type RunResult* = object
   code*: int
   timedOut*: bool
 
+const pipeChunk = 8192
+
+proc remainingMs(deadline: MonoTime): int =
+  let ms = inMilliseconds(deadline - getMonoTime())
+  if ms <= 0: 0 else: int(ms)
+
+proc appendBytes(output: var string; buf: openArray[char]; n: int) =
+  if n <= 0:
+    return
+  let start = output.len
+  output.setLen(start + n)
+  copyMem(addr output[start], unsafeAddr buf[0], n)
+
+when defined(posix):
+  proc setNonBlocking(fd: FileHandle) =
+    let flags = fcntl(cint(fd), F_GETFL, 0)
+    if flags < 0:
+      raiseOSError(osLastError())
+    if fcntl(cint(fd), F_SETFL, flags or O_NONBLOCK) < 0:
+      raiseOSError(osLastError())
+
+proc drainOutput(p: Process; output: var string): bool =
+  ## Reads every byte the pipe already holds. Returns true at end of file.
+  var buf: array[pipeChunk, char]
+  when defined(windows):
+    while true:
+      var avail: int32 = 0
+      if not peekNamedPipe(p.outputHandle, lpTotalBytesAvail = addr avail):
+        return true
+      if avail <= 0:
+        return false
+      var nread: int32 = 0
+      let toRead = min(avail, pipeChunk.int32)
+      if readFile(p.outputHandle, addr buf[0], toRead, addr nread, nil) == 0:
+        return true
+      if nread <= 0:
+        return true
+      appendBytes(output, buf, nread)
+  else:
+    while true:
+      let n = posix.read(cint(p.outputHandle), addr buf[0], buf.len)
+      if n > 0:
+        appendBytes(output, buf, int(n))
+      elif n == 0:
+        return true
+      else:
+        let err = errno
+        if err == EINTR:
+          continue
+        if err == EAGAIN or err == EWOULDBLOCK:
+          return false
+        return true
+
+proc waitForOutput(p: Process; timeoutMs: int) =
+  ## Waits until the pipe has data, reaches end of file, or ``timeoutMs``
+  ## passes. Does not start a thread.
+  if timeoutMs <= 0:
+    return
+  when defined(windows):
+    sleep(min(timeoutMs, 20))
+  else:
+    var pfd = TPollfd(fd: cint(p.outputHandle),
+      events: POLLIN or POLLHUP or POLLERR)
+    while true:
+      let ready = poll(addr pfd, 1, cint(timeoutMs))
+      if ready < 0 and errno == EINTR:
+        continue
+      break
+
+proc reap(p: Process; limitMs: int) =
+  let deadline = getMonoTime() + initDuration(milliseconds = limitMs)
+  while p.running and getMonoTime() < deadline:
+    sleep(min(remainingMs(deadline), 20))
+  discard p.peekExitCode()
+
 proc runTool*(exe: string; args: openArray[string];
               timeoutMs = 600_000): RunResult =
   ## Runs ``exe`` with ``args`` and kills it (by the pid this started, never
-  ## by name) after ``timeoutMs``. The output is read after the tool exits:
-  ## the tools run here (compilers, linkers, binary tools with quiet flags)
-  ## write far less than a pipe holds.
+  ## by name) after ``timeoutMs``. The output is read while the tool runs: a
+  ## pipe holds only a limited amount, and a tool that fills it would
+  ## otherwise block until the deadline. The deadline covers the whole call,
+  ## including a wait for end of file after the tool has ended, so a
+  ## grandchild that keeps the pipe open cannot hold this past the limit.
   let p = startProcess(exe, args = @args,
     options = {poStdErrToStdOut, poUsePath})
-  p.inputStream.close()
-  let code = p.waitForExit(timeoutMs)
-  if p.running:
-    result.timedOut = true
-    p.kill()
-    discard p.waitForExit(5000)
-  result.output = p.outputStream.readAll()
-  result.code = if result.timedOut: -1 else: code
-  p.close()
+  try:
+    p.inputStream.close()
+    when defined(posix):
+      setNonBlocking(p.outputHandle)
+    let deadline = getMonoTime() + initDuration(milliseconds = max(timeoutMs, 0))
+    var eof = false
+    var exitCode = -1
+    while true:
+      eof = drainOutput(p, result.output) or eof
+      let peeked = p.peekExitCode()
+      if peeked != -1:
+        exitCode = peeked
+      if exitCode != -1 and eof:
+        break
+      let left = remainingMs(deadline)
+      if left <= 0:
+        if p.running:
+          result.timedOut = true
+          try:
+            p.kill()
+          except OSError:
+            discard
+          reap(p, 5_000)
+          discard drainOutput(p, result.output)
+        else:
+          discard drainOutput(p, result.output)
+        break
+      if eof:
+        sleep(min(left, 20))
+      else:
+        waitForOutput(p, left)
+    result.code = if result.timedOut: -1 else: exitCode
+  finally:
+    p.close()
 
 proc mustRun*(exe: string; args: openArray[string];
               timeoutMs = 600_000): string =
   ## Runs a tool that must succeed; raises with its output when it does not.
+  ## A run that hits the time limit says so, rather than reporting the kill.
   let r = runTool(exe, args, timeoutMs)
+  if r.timedOut:
+    raise newException(OSError, "`" & exe & " " & args.join(" ") &
+      "` timed out after " & $timeoutMs & " ms:\n" & r.output)
   if r.code != 0:
     raise newException(OSError, "`" & exe & " " & args.join(" ") &
       "` failed (exit " & $r.code & "):\n" & r.output)
